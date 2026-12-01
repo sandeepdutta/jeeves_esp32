@@ -14,6 +14,9 @@
 #include <rcl/error_handling.h>
 #include <std_msgs/msg/int32.h>
 #include <sensor_msgs/msg/channel_float32.h>
+#include <sensor_msgs/msg/battery_state.h>
+#include <math.h>
+#include "ina228.h"
 #include <jeeves_msgs/srv/led_set.h>
 #include <rclc/rclc.h>
 #include <rclc/executor.h>
@@ -33,6 +36,15 @@ rcl_publisher_t publisher;
 std_msgs__msg__Int32 send_msg;
 static led_strip_handle_t led_strip;
 static bool save_mode = false;
+
+// INA228 power monitor on I2C (SDA=GPIO8, SCL=GPIO9), 15 mOhm shunt (marked R015)
+#define INA228_SDA_GPIO   8
+#define INA228_SCL_GPIO   9
+#define INA228_ADDR       0x40
+#define INA228_SHUNT_OHMS 0.015f
+static bool ina228_ok = false;
+static rcl_publisher_t battery_publisher;
+static sensor_msgs__msg__BatteryState battery_msg;
 
 typedef struct {
 	int red;
@@ -62,6 +74,26 @@ void hb_timer_callback(rcl_timer_t * timer, int64_t last_call_time)
 			esp_restart();
 		}	
 	}
+}
+
+// battery (INA228) timer callback
+void battery_timer_callback(rcl_timer_t * timer, int64_t last_call_time)
+{
+	(void) last_call_time;
+	if (timer == NULL) {
+		return;
+	}
+	ina228_reading_t r;
+	esp_err_t err = ina228_read(&r);
+	if (err != ESP_OK) {
+		printf("INA228 read failed: %s\n", esp_err_to_name(err));
+		return;
+	}
+	battery_msg.voltage = r.bus_voltage;
+	battery_msg.current = r.current;
+	// INA228 shares the battery enclosure, so its die temperature approximates battery temperature.
+	battery_msg.temperature = r.die_temp;
+	RCSOFTCHECK(rcl_publish(&battery_publisher, &battery_msg, NULL));
 }
 
 static void flash_leds(int times, int delay_ticks, int min_led, int max_led, 	int red, int green, int blue) {
@@ -226,15 +258,44 @@ void micro_ros_task(void * arg)
 	// Create service callback    
 	jeeves_msgs__srv__LedSet_Response res;
     jeeves_msgs__srv__LedSet_Request req;
+	// battery (INA228) publisher + 1 Hz timer, only if the sensor was found
+	rcl_timer_t battery_timer = rcl_get_zero_initialized_timer();
+	if (ina228_ok) {
+		RCCHECK(rclc_publisher_init_default(
+			&battery_publisher,
+			&node,
+			ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, BatteryState),
+			"~/battery"));
+		sensor_msgs__msg__BatteryState__init(&battery_msg);
+		// voltage, current and temperature are filled per reading; mark the rest unknown.
+		battery_msg.temperature = NAN;
+		battery_msg.charge = NAN;
+		battery_msg.capacity = NAN;
+		battery_msg.design_capacity = NAN;
+		battery_msg.percentage = NAN;
+		battery_msg.power_supply_status = sensor_msgs__msg__BatteryState__POWER_SUPPLY_STATUS_UNKNOWN;
+		battery_msg.power_supply_health = sensor_msgs__msg__BatteryState__POWER_SUPPLY_HEALTH_UNKNOWN;
+		battery_msg.power_supply_technology = sensor_msgs__msg__BatteryState__POWER_SUPPLY_TECHNOLOGY_UNKNOWN;
+		battery_msg.present = true;
+		RCCHECK(rclc_timer_init_default(
+			&battery_timer,
+			&support,
+			RCL_MS_TO_NS(1000),
+			battery_timer_callback));
+	}
+
 	// Create executor.
 	rclc_executor_t executor = rclc_executor_get_zero_initialized_executor();
-	RCCHECK(rclc_executor_init(&executor, &support.context, 2, &allocator));
+	RCCHECK(rclc_executor_init(&executor, &support.context, 3, &allocator));
 	unsigned int rcl_wait_timeout = 5000;   // in ms
 	RCCHECK(rclc_executor_set_timeout(&executor, RCL_MS_TO_NS(rcl_wait_timeout)));
 
-	// Add timer and Service to executor.
+	// Add timers and Service to executor.
 	RCCHECK(rclc_executor_add_timer(&executor, &timer));
 	RCCHECK(rclc_executor_add_service(&executor, &service, &req, &res, service_callback));
+	if (ina228_ok) {
+		RCCHECK(rclc_executor_add_timer(&executor, &battery_timer));
+	}
 
 	// Spin forever.
 	send_msg.data = 0;
@@ -279,6 +340,18 @@ extern "C" void app_main(void)
 	// Initialize led_values to low RED
 	set_leds_to_color(20, 0, 0);
 	led_strip_refresh(led_strip);
+	// Initialize INA228 power monitor; micro-ROS runs without it if it is missing.
+	esp_err_t ina_err = ina228_init(INA228_SDA_GPIO, INA228_SCL_GPIO, INA228_ADDR, INA228_SHUNT_OHMS);
+	ina228_ok = (ina_err == ESP_OK);
+	if (!ina228_ok) {
+		printf("INA228 not available (%s), battery topic disabled\n", esp_err_to_name(ina_err));
+	} else {
+		ina228_reading_t r;
+		if (ina228_read(&r) == ESP_OK) {
+			printf("INA228: %.3f V  %.3f A  %.2f W  (shunt %.3f mV, die %.1f C)\n",
+				   r.bus_voltage, r.current, r.power, r.shunt_voltage * 1e3f, r.die_temp);
+		}
+	}
     //pin micro-ros task in APP_CPU to make PRO_CPU to deal with wifi:
     xTaskCreate(micro_ros_task,
             "uros_task",

@@ -1,1 +1,1 @@
-idf_component_register(SRCS main.cpp esp32_serial_transport.c INCLUDE_DIRS "")
+idf_component_register(SRCS main.cpp esp32_serial_transport.c ina228.c INCLUDE_DIRS "")
