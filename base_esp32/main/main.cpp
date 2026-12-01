@@ -181,7 +181,7 @@ void micro_ros_task(void * arg)
 	}
 
 	// Allocate memory for incoming messages
-	static micro_ros_utilities_memory_conf_t conf = {0};
+	static micro_ros_utilities_memory_conf_t conf = {};
 	conf.max_string_capacity = 50;
 	conf.max_ros2_type_sequence_capacity = MAX_LEDS*4;
 	conf.max_basic_type_sequence_capacity = MAX_LEDS*4;
@@ -268,14 +268,11 @@ extern "C" void app_main(void)
 	);
 #endif
 	// Initialize LED strip
-	led_strip_config_t strip_config = {
-		.strip_gpio_num = 48,
-		.max_leds = MAX_LEDS,
-	};
-	led_strip_spi_config_t spi_config = {
-        .spi_bus = SPI2_HOST,
-        //.flags.with_dma = true,
-    };
+	led_strip_config_t strip_config = {};
+	strip_config.strip_gpio_num = 48;
+	strip_config.max_leds = MAX_LEDS;
+	led_strip_spi_config_t spi_config = {};
+	spi_config.spi_bus = SPI2_HOST;
 	spi_config.flags.with_dma = true;
 	led_strip_new_spi_device(&strip_config, &spi_config, &led_strip);
 	led_strip_clear(led_strip);

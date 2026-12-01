@@ -3,6 +3,15 @@
 #include <driver/uart.h>
 #include <driver/gpio.h>
 
+// UART pin options only exist when UART transport is selected in menuconfig;
+// default to -1 (UART_PIN_NO_CHANGE) otherwise.
+#ifndef CONFIG_MICROROS_UART_TXD
+#define CONFIG_MICROROS_UART_TXD -1
+#define CONFIG_MICROROS_UART_RXD -1
+#define CONFIG_MICROROS_UART_RTS -1
+#define CONFIG_MICROROS_UART_CTS -1
+#endif
+
 #define UART_TXD  (CONFIG_MICROROS_UART_TXD)
 #define UART_RXD  (CONFIG_MICROROS_UART_RXD)
 #define UART_RTS  (CONFIG_MICROROS_UART_RTS)
