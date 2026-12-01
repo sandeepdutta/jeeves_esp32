@@ -8,7 +8,7 @@
 		"idf.showOnboardingOnInit": false,
 		"idf.toolsPath": "/opt/esp",
 		"idf.espIdfPath": "/opt/esp/idf",
-		"idf.pythonBinPath": "/opt/esp/python_env/idf5.3_py3.10_env/bin/python",
+		"idf.pythonBinPath": "/opt/esp/python_env/idf6.1_py3.12_env/bin/python",
 		"idf.port": "/dev/ttyUSB0",
 		"terminal.integrated.shell.linux": "/bin/bash"
 	},
@@ -25,12 +25,13 @@
 				"terminal.integrated.defaultProfile.linux": "bash",
 				"idf.espIdfPath": "/opt/esp/idf",
 				"idf.customExtraPaths": "",
-				"idf.pythonBinPath": "/opt/esp/python_env/idf5.3_py3.10_env/bin/python",
+				"idf.pythonBinPath": "/opt/esp/python_env/idf6.1_py3.12_env/bin/python",
 				"idf.toolsPath": "/opt/esp",
 				"idf.gitPath": "/usr/bin/git"
 			},
 			"extensions": [
-				"espressif.esp-idf-extension"
+				"espressif.esp-idf-extension",
+				"anthropic.claude-code"
 			]
 		},
 		"codespaces": {
@@ -38,7 +39,7 @@
 				"terminal.integrated.defaultProfile.linux": "bash",
 				"idf.espIdfPath": "/opt/esp/idf",
 				"idf.customExtraPaths": "",
-				"idf.pythonBinPath": "/opt/esp/python_env/idf5.3_py3.10_env/bin/python",
+				"idf.pythonBinPath": "/opt/esp/python_env/idf6.1_py3.12_env/bin/python",
 				"idf.toolsPath": "/opt/esp",
 				"idf.gitPath": "/usr/bin/git"
 			},
@@ -48,15 +49,23 @@
 			]
 		}
 	},
+	// Mount the workspace at /workspaces and share ~/.claude with the host.
+	// Run as "admin" (host uid/gid; VS Code remaps the UID to match the host if needed)
+	// so files written to the workspace and ~/.claude stay owned by the host user.
+	"workspaceMount": "source=${localWorkspaceFolder},target=/workspaces,type=bind",
+	"workspaceFolder": "/workspaces",
+	"mounts": [
+		"source=${localEnv:HOME}/.claude,target=/home/admin/.claude,type=bind"
+	],
+	"remoteUser": "admin",
+	"updateRemoteUserUID": true,
 	"runArgs": [
-		"-it",
-		"--rm",
 		"--volume=/etc/timezone:/etc/timezone:ro",
-		"--volume=$(pwd):/micro_ros_espidf_component",
 		"--volume=/dev:/dev",
 		"--privileged",
-		"-p 6666:6666",
-		"-p 4444:4444"
+		"--uts=host", // use the host's hostname
+		"-p", "6666:6666",
+		"-p", "4444:4444"
 	]
 
 }

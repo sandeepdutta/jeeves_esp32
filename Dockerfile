@@ -49,7 +49,7 @@ RUN : \
 # Use IDF_INSTALL_TARGETS to install tools only for selected chip targets (CSV)
 
 ARG IDF_CLONE_URL=https://github.com/espressif/esp-idf.git
-ARG IDF_CLONE_BRANCH_OR_TAG=v5.2.3
+ARG IDF_CLONE_BRANCH_OR_TAG=v6.1
 ARG IDF_CHECKOUT_REF=
 ARG IDF_CLONE_SHALLOW=
 ARG IDF_CLONE_SHALLOW_DEPTH=1
@@ -105,6 +105,15 @@ ENV IDF_CCACHE_ENABLE=1
 RUN apt-get update && \
     apt-get install -y python3-pip && \
     /bin/bash -c "source $IDF_PATH/export.sh && pip3 install catkin_pkg lark-parser empy colcon-common-extensions empy==3.3.4"
+
+# Non-root "admin" user with the host user's uid/gid (pass --build-arg USER_UID/USER_GID,
+# see docker_build.sh) so files written to the workspace and ~/.claude stay host-owned
+ARG USERNAME=admin
+ARG USER_UID=1000
+ARG USER_GID=1000
+RUN groupadd -g ${USER_GID} ${USERNAME} && \
+    useradd -m -u ${USER_UID} -g ${USER_GID} -s /bin/bash -G dialout,plugdev ${USERNAME} && \
+    echo 'alias get_idf=". /opt/esp/idf/export.sh"' >> /home/${USERNAME}/.bashrc
 
 COPY entrypoint.sh /opt/esp/entrypoint.sh
 ENTRYPOINT [ "/opt/esp/entrypoint.sh" ]
