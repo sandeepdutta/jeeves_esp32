@@ -90,7 +90,8 @@ void battery_timer_callback(rcl_timer_t * timer, int64_t last_call_time)
 		return;
 	}
 	battery_msg.voltage = r.bus_voltage;
-	battery_msg.current = r.current;
+	// INA228 reads load (discharge) current as positive; BatteryState wants discharge negative.
+	battery_msg.current = -r.current;
 	// INA228 shares the battery enclosure, so its die temperature approximates battery temperature.
 	battery_msg.temperature = r.die_temp;
 	RCSOFTCHECK(rcl_publish(&battery_publisher, &battery_msg, NULL));
@@ -275,7 +276,7 @@ void micro_ros_task(void * arg)
 		battery_msg.percentage = NAN;
 		battery_msg.power_supply_status = sensor_msgs__msg__BatteryState__POWER_SUPPLY_STATUS_UNKNOWN;
 		battery_msg.power_supply_health = sensor_msgs__msg__BatteryState__POWER_SUPPLY_HEALTH_UNKNOWN;
-		battery_msg.power_supply_technology = sensor_msgs__msg__BatteryState__POWER_SUPPLY_TECHNOLOGY_UNKNOWN;
+		battery_msg.power_supply_technology = sensor_msgs__msg__BatteryState__POWER_SUPPLY_TECHNOLOGY_LIPO;  // 36 V e-bike pack
 		battery_msg.present = true;
 		RCCHECK(rclc_timer_init_default(
 			&battery_timer,
