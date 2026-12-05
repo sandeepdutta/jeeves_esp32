@@ -19,8 +19,11 @@ class M5StickCPlus2 {
     RTC8563_Class &Rtc     = M5.Rtc;
     Speaker_Class &Speaker = M5.Speaker;
     Mic_Class &Mic         = M5.Mic;
-    Button_Class &BtnA     = M5.BtnA;
-    Button_Class &BtnB     = M5.BtnB;
+    // M5.BtnA/BtnB are themselves references, which are null until M5 is
+    // constructed; getButton() takes the array element's address directly,
+    // so it is safe regardless of static initialization order.
+    Button_Class &BtnA     = M5.getButton(0);
+    Button_Class &BtnB     = M5.getButton(1);
 
     /// for internal I2C device
     I2C_Class &In_I2C = m5::In_I2C;

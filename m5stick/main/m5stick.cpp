@@ -709,7 +709,7 @@ extern "C" void app_main() {
     // Signal that display is ready
     display_ready = true;
 
-    // Start the scheduler.
-    vTaskStartScheduler();
+    // ESP-IDF starts the FreeRTOS scheduler before app_main runs; the tasks
+    // created above keep running after app_main returns.
 }
 
