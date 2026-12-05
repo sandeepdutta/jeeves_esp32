@@ -1,1 +1,3 @@
 base_esp32/build/
+m5stick/build/
+m5stick/managed_components/
