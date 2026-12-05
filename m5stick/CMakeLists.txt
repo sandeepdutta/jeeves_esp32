@@ -5,5 +5,12 @@
 cmake_minimum_required(VERSION 3.16)
 
 set(EXTRA_COMPONENT_DIRS components/M5GFX M5Unified )
+
+# Wi-Fi credentials live in the git-ignored sdkconfig.local (see
+# sdkconfig.local.example). Defaults only seed a freshly generated sdkconfig.
+set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.local")
+    list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.local")
+endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(m5stick)

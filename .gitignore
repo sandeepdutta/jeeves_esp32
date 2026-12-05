@@ -1,3 +1,6 @@
 base_esp32/build/
 m5stick/build/
 m5stick/managed_components/
+m5stick/sdkconfig
+m5stick/sdkconfig.old
+m5stick/sdkconfig.local
