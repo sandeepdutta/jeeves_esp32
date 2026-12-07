@@ -4,3 +4,7 @@ m5stick/managed_components/
 m5stick/sdkconfig
 m5stick/sdkconfig.old
 m5stick/sdkconfig.local
+commander/build/
+commander/managed_components/
+commander/sdkconfig
+commander/sdkconfig.old

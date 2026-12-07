@@ -1,0 +1,60 @@
+menu "Commander"
+
+    config COMMANDER_LCD_SPI_MHZ
+        int "LCD SPI clock (MHz)"
+        range 10 80
+        default 40
+        help
+            SPI clock for the ST7796S. The bus uses the HSPI IO_MUX pins, so
+            up to 80 MHz is possible; drop this if you see corrupted pixels.
+
+    config COMMANDER_LCD_MIRROR_X
+        bool "Mirror LCD X axis"
+        default y
+        help
+            The vendor init sets MADCTL=0x48 (MX + BGR). Untick if text
+            appears mirrored left/right.
+
+    config COMMANDER_LCD_MIRROR_Y
+        bool "Mirror LCD Y axis"
+        default n
+
+    config COMMANDER_LCD_INVERT
+        bool "Invert LCD colors"
+        default n
+        help
+            Enable if black shows as white (some panel batches need INVON).
+
+    choice COMMANDER_ROTATION
+        prompt "Default screen rotation"
+        default COMMANDER_ROTATION_0
+        config COMMANDER_ROTATION_0
+            bool "0 (portrait 320x480)"
+        config COMMANDER_ROTATION_90
+            bool "90 (landscape 480x320)"
+        config COMMANDER_ROTATION_180
+            bool "180 (portrait, flipped)"
+        config COMMANDER_ROTATION_270
+            bool "270 (landscape, flipped)"
+    endchoice
+
+    config COMMANDER_AUDIO_SAMPLE_RATE
+        int "Speaker DAC sample rate (Hz)"
+        range 20000 48000
+        default 22050
+        help
+            Sample rate of the 8-bit DAC stream on GPIO26. The ESP32 DAC
+            DMA clock cannot go below ~19.6 kHz with the default clock source.
+
+    config COMMANDER_AUDIO_MAX_AMPLITUDE
+        int "Speaker amplitude ceiling (% of DAC full scale)"
+        range 5 100
+        default 35
+        help
+            The UI volume (0-100 %) is scaled into 0..this value.
+            Measured on USB power: a 1 kHz sine at 40 % was fine, at 50 %
+            the speaker current browned out the whole board (USB-serial
+            included -> POWERON reset). Raise only with a stronger supply
+            (e.g. LiPo attached).
+
+endmenu

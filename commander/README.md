@@ -1,0 +1,106 @@
+# Commander
+
+Firmware for the **lcdwiki 4.0" ESP32-32E display module** (E32R40T / E32N40T).
+It will take over from the M5StickC Plus2 and do more. This first version is a
+hardware bring-up and test app for the **screen, touch and speaker**.
+
+Module docs: <https://www.lcdwiki.com/4.0inch_ESP32-32E_Display>
+
+## Hardware
+
+| Part      | Detail |
+|-----------|--------|
+| MCU       | **ESP32-D0WD-V3** (original ESP32, not an S3), 240 MHz dual core, 4 MB flash, no PSRAM |
+| LCD       | ST7796S 320x480, SPI (HSPI): SCLK 14, MOSI 13, MISO 12, CS 15, DC 2, RST = EN, backlight 27 (active high, PWM) |
+| Touch     | XPT2046 resistive, same SPI bus: CS 33, IRQ 36 (not used, polled) |
+| Audio     | DAC GPIO26 to FM8002E amplifier, amp enable GPIO4 (**low = on**) |
+| RGB LED   | R 22, G 16, B 17 (common anode, low = on). The firmware turns it off. |
+| Battery   | ADC IO34 |
+| microSD   | CS 5, MOSI 23, SCLK 18, MISO 19 (not used yet) |
+| Free pins | I2C header SCL 25 / SDA 32, SPI header CS 21, input-only IO35 / IO39 |
+
+All pins are in [main/board.h](main/board.h).
+
+## Build and flash
+
+The project uses ESP-IDF 6.1, the same toolchain as `m5stick`:
+
+```sh
+cd /workspaces/commander
+idf.py build
+idf.py -p /dev/ttyUSB0 -b 921600 flash monitor
+```
+
+On the first build the component manager downloads `esp_lcd_st7796`,
+`esp_lcd_touch_xpt2046`, `esp_lvgl_port` and LVGL 9.
+
+## What it does
+
+1. **First boot: touch calibration.** Tap and hold the centre of 4 crosses (3 for
+   the fit, 1 to check it). The calibration is saved in NVS. To redo it, hold
+   **BOOT** while you reset the board, or use *Touch > Calibrate*.
+2. A short **chirp** at start-up confirms the speaker works.
+3. Test UI with four tabs:
+   - **Screen**: Red, Green and Blue swatches (checks colour order), a
+     full-screen colour test (R, G, B, white, black, grey ramp: tap to step
+     through), a backlight slider, and a rotation selector (0/90/180/270).
+   - **Touch**: draw with your finger, with live raw ADC values, pressure and
+     screen coordinates.
+   - **Sound**: volume, a 100 Hz–5 kHz tone slider, 1 kHz beep, a
+     100 Hz–8 kHz sweep, scale, melody, white noise and stop.
+   - **Info**: chip, heap, uptime, IO34 battery-pin voltage and touch
+     calibration coefficients.
+
+## Configuration (`idf.py menuconfig` > *Commander*)
+
+| Option | Default | Notes |
+|--------|---------|-------|
+| LCD SPI clock | 40 MHz | IO_MUX pins, so up to 80 MHz. Lower it if pixels look corrupted. |
+| Mirror X / Y, invert | X on | Change these if the image is mirrored or the colours are inverted |
+| Default rotation | 0 (portrait) | Can also be changed at run time on the Screen tab |
+| Audio sample rate | 22050 Hz | The ESP32 DAC DMA clock can't go below about 19.6 kHz |
+| Speaker amplitude ceiling | 35 % | See the power note below |
+
+## Speaker and USB power (measured)
+
+On USB power with no battery, driving the speaker hard **browns out the whole
+board**. The USB-serial chip drops off too, and the ESP32 comes back with a
+`POWERON_RESET`. Bench results with the backlight at 80–100 %:
+
+- 1 kHz sine: 40 % of DAC full scale OK, 50 % resets
+- 300 Hz at 35 % OK, 100 Hz at 35 % resets (bass draws the most current)
+
+So the firmware:
+
+- caps output at `COMMANDER_AUDIO_MAX_AMPLITUDE` (35 %). UI volume 0–100 %
+  maps into that range.
+- runs all audio through a 250 Hz high-pass filter. The speaker can't
+  reproduce bass anyway.
+- turns the amplifier on only while sound is playing.
+
+The worst case (100 % backlight, 100 % volume, 100 Hz tone, full sweep, noise)
+is stable with these limits. With a LiPo connected or a stronger 5 V supply you
+can probably raise the ceiling.
+
+## Notes for the next steps
+
+- **Microphone:** the DAC stream uses I2S0, so use **I2S1** for an I2S/PDM mic,
+  for example WS 25, SCK/DATA on 32/21. Or use an analog mic on IO35 or IO39 (ADC1).
+- **Joystick:** IO35 and IO39 are input-only ADC1 pins, good for X/Y. Use IO21
+  or an I2C expander on 25/32 for the push button.
+- Wi-Fi and ADC1 can coexist. ADC2 can't be used while Wi-Fi is on.
+- Battery: the IO34 divider ratio isn't documented. The Info tab assumes 1:2.
+  Check it with a multimeter.
+
+## Layout
+
+```
+main/
+  board.h        pin map
+  display.c/h    SPI bus, ST7796 panel, XPT2046, backlight PWM, LVGL port
+  touch_cal.c/h  3-point affine touch calibration (NVS), calibration screen
+  audio.c/h      DAC streaming task: tones, sweeps, notes, noise
+  battery.c/h    IO34 ADC reading
+  ui.c/h         LVGL test UI
+  main.c         start-up
+```
