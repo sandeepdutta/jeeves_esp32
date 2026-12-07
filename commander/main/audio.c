@@ -1,0 +1,280 @@
+#include <math.h>
+#include <stdbool.h>
+#include <string.h>
+
+#include "audio.h"
+#include "board.h"
+
+#include "driver/dac_continuous.h"
+#include "driver/gpio.h"
+#include "esp_check.h"
+#include "esp_log.h"
+#include "esp_random.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+
+static const char *TAG = "audio";
+
+#define SAMPLE_RATE     CONFIG_COMMANDER_AUDIO_SAMPLE_RATE
+#define DMA_DESC_NUM    4
+#define DMA_BUF_SIZE    512
+#define CHUNK           256                     /* samples rendered per write */
+#define FADE_MS         5                       /* attack/release ramp, avoids clicks */
+#define DAC_MID         128
+#define HPF_CUTOFF_HZ   250.0f                  /* see render(): limits bass current */
+
+typedef enum {
+    CMD_STOP,
+    CMD_TONE,
+    CMD_SWEEP,
+    CMD_SCALE,
+    CMD_MELODY,
+    CMD_NOISE,
+    CMD_CLICK,
+} audio_cmd_type_t;
+
+typedef struct {
+    audio_cmd_type_t type;
+    uint32_t f0, f1, ms;
+} audio_cmd_t;
+
+static dac_continuous_handle_t s_dac;
+static QueueHandle_t s_queue;
+static volatile int s_volume = 70;
+static volatile bool s_playing;
+static uint8_t s_buf[CHUNK];
+static float s_hpf_x, s_hpf_y;                  /* high-pass filter state */
+
+/* -------------------------------------------------------------------------- */
+
+static void amp_enable(bool on)
+{
+    gpio_set_level(BOARD_AMP_EN, on ? 0 : 1);   /* active low */
+}
+
+static void write_samples(const uint8_t *buf, size_t len)
+{
+    dac_continuous_write(s_dac, (uint8_t *)buf, len, NULL, -1);
+}
+
+/* Fill every DMA buffer with mid-scale so the ring idles silently. */
+static void write_silence(void)
+{
+    memset(s_buf, DAC_MID, sizeof(s_buf));
+    for (int i = 0; i < (DMA_DESC_NUM * DMA_BUF_SIZE) / CHUNK + 1; i++) {
+        write_samples(s_buf, sizeof(s_buf));
+    }
+}
+
+static bool interrupted(void)
+{
+    audio_cmd_t peek;
+    return xQueuePeek(s_queue, &peek, 0) == pdTRUE;
+}
+
+/*
+ * Render a tone (sine, exponential sweep when f0 != f1) or white noise for
+ * duration ms. Returns false if a new command arrived and playback was cut.
+ */
+/* a = RC / (RC + dt) */
+#define HPF_A (1.0f / (1.0f + 2.0f * (float)M_PI * HPF_CUTOFF_HZ / SAMPLE_RATE))
+
+static bool render(float f0, float f1, uint32_t ms, bool noise)
+{
+    const uint32_t total = (uint64_t)SAMPLE_RATE * ms / 1000;
+    const uint32_t fade = SAMPLE_RATE * FADE_MS / 1000;
+    const float ratio = (f0 > 0 && f1 > 0) ? f1 / f0 : 1.0f;
+    float phase = 0;
+    uint32_t i = 0;
+
+    while (i < total) {
+        if (interrupted()) {
+            return false;
+        }
+        /* volume 0-100 % maps into 0..AUDIO_MAX_AMPLITUDE % of full scale */
+        const float amp = 127.0f * CONFIG_COMMANDER_AUDIO_MAX_AMPLITUDE / 100.0f * s_volume / 100.0f;
+        size_t n = 0;
+        for (; n < CHUNK && i < total; n++, i++) {
+            float env = 1.0f;
+            if (i < fade) {
+                env = (float)i / fade;
+            } else if (total - i < fade) {
+                env = (float)(total - i) / fade;
+            }
+            float v;
+            if (noise) {
+                v = ((int32_t)(esp_random() & 0xFFFF) - 32768) / 32768.0f;
+            } else {
+                float f = (ratio == 1.0f) ? f0 : f0 * powf(ratio, (float)i / total);
+                phase += 2.0f * (float)M_PI * f / SAMPLE_RATE;
+                if (phase > 2.0f * (float)M_PI) {
+                    phase -= 2.0f * (float)M_PI;
+                }
+                v = sinf(phase);
+            }
+            /*
+             * First-order high-pass. The small speaker can't reproduce bass
+             * anyway, and on USB power low-frequency drive near the cap
+             * (100 Hz at 35 % FS) browns the board out; 300 Hz+ is fine.
+             */
+            const float x = v * amp * env;
+            s_hpf_y = HPF_A * (s_hpf_y + x - s_hpf_x);
+            s_hpf_x = x;
+            int s = DAC_MID + (int)lroundf(s_hpf_y);
+            s_buf[n] = (uint8_t)(s < 0 ? 0 : (s > 255 ? 255 : s));
+        }
+        write_samples(s_buf, n);
+    }
+    return true;
+}
+
+static bool rest(uint32_t ms)
+{
+    return render(0, 0, ms, false);     /* f=0 -> flat mid-scale */
+}
+
+typedef struct {
+    uint16_t hz;    /* 0 = rest */
+    uint16_t ms;
+} note_t;
+
+static bool play_notes(const note_t *notes, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        bool ok = notes[i].hz ? render(notes[i].hz, notes[i].hz, notes[i].ms, false)
+                              : rest(notes[i].ms);
+        if (!ok || !rest(25)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* C major scale, C5..C6 */
+static const note_t SCALE[] = {
+    {523, 220}, {587, 220}, {659, 220}, {698, 220},
+    {784, 220}, {880, 220}, {988, 220}, {1047, 400},
+};
+
+/* A short original start-up style jingle. */
+static const note_t MELODY[] = {
+    {659, 140}, {784, 140}, {988, 140}, {1319, 280}, {0, 80},
+    {1175, 140}, {988, 140}, {1047, 140}, {880, 280}, {0, 80},
+    {784, 140}, {880, 140}, {988, 140}, {1047, 140}, {1175, 140},
+    {1319, 140}, {1568, 450},
+};
+
+static void audio_task(void *arg)
+{
+    (void)arg;
+    audio_cmd_t cmd;
+    while (true) {
+        xQueueReceive(s_queue, &cmd, portMAX_DELAY);
+        if (cmd.type == CMD_STOP) {
+            amp_enable(false);
+            s_playing = false;
+            continue;
+        }
+        s_playing = true;
+        s_hpf_x = s_hpf_y = 0;
+        amp_enable(true);
+        vTaskDelay(pdMS_TO_TICKS(5));
+
+        switch (cmd.type) {
+        case CMD_TONE:
+            render(cmd.f0, cmd.f0, cmd.ms, false);
+            break;
+        case CMD_SWEEP:
+            render(cmd.f0, cmd.f1, cmd.ms, false);
+            break;
+        case CMD_SCALE:
+            play_notes(SCALE, sizeof(SCALE) / sizeof(SCALE[0]));
+            break;
+        case CMD_MELODY:
+            play_notes(MELODY, sizeof(MELODY) / sizeof(MELODY[0]));
+            break;
+        case CMD_NOISE:
+            render(0, 0, cmd.ms, true);
+            break;
+        case CMD_CLICK:
+            render(2000, 2000, 12, false);
+            break;
+        default:
+            break;
+        }
+
+        write_silence();
+        if (uxQueueMessagesWaiting(s_queue) == 0) {
+            amp_enable(false);
+            s_playing = false;
+        }
+    }
+}
+
+static void send(audio_cmd_type_t type, uint32_t f0, uint32_t f1, uint32_t ms)
+{
+    if (!s_queue) {
+        return;
+    }
+    audio_cmd_t cmd = { .type = type, .f0 = f0, .f1 = f1, .ms = ms };
+    xQueueReset(s_queue);              /* newest request wins */
+    xQueueSend(s_queue, &cmd, 0);
+}
+
+/* -------------------------------------------------------------------------- */
+
+esp_err_t audio_init(void)
+{
+    const gpio_config_t amp = {
+        .pin_bit_mask = 1ULL << BOARD_AMP_EN,
+        .mode = GPIO_MODE_OUTPUT,
+    };
+    ESP_RETURN_ON_ERROR(gpio_config(&amp), TAG, "amp gpio");
+    amp_enable(false);
+
+    const dac_continuous_config_t cfg = {
+        .chan_mask = DAC_CHANNEL_MASK_CH1,      /* GPIO26 */
+        .desc_num = DMA_DESC_NUM,
+        .buf_size = DMA_BUF_SIZE,
+        .freq_hz = SAMPLE_RATE,
+        .offset = 0,
+        .clk_src = DAC_DIGI_CLK_SRC_DEFAULT,
+        .chan_mode = DAC_CHANNEL_MODE_SIMUL,
+    };
+    ESP_RETURN_ON_ERROR(dac_continuous_new_channels(&cfg, &s_dac), TAG, "dac channels");
+    ESP_RETURN_ON_ERROR(dac_continuous_enable(s_dac), TAG, "dac enable");
+    write_silence();
+
+    s_queue = xQueueCreate(1, sizeof(audio_cmd_t));
+    ESP_RETURN_ON_FALSE(s_queue, ESP_ERR_NO_MEM, TAG, "queue");
+    BaseType_t ok = xTaskCreatePinnedToCore(audio_task, "audio", 4096, NULL, 6, NULL, 1);
+    ESP_RETURN_ON_FALSE(ok == pdPASS, ESP_ERR_NO_MEM, TAG, "task");
+
+    ESP_LOGI(TAG, "DAC on GPIO%d @ %d Hz, amp enable GPIO%d (active low)",
+             BOARD_AUDIO_DAC_GPIO, SAMPLE_RATE, BOARD_AMP_EN);
+    return ESP_OK;
+}
+
+void audio_set_volume(int percent)
+{
+    s_volume = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
+}
+
+int audio_get_volume(void)
+{
+    return s_volume;
+}
+
+bool audio_is_playing(void)
+{
+    return s_playing;
+}
+
+void audio_play_tone(uint32_t freq_hz, uint32_t duration_ms) { send(CMD_TONE, freq_hz, 0, duration_ms); }
+void audio_play_sweep(uint32_t from_hz, uint32_t to_hz, uint32_t duration_ms) { send(CMD_SWEEP, from_hz, to_hz, duration_ms); }
+void audio_play_scale(void) { send(CMD_SCALE, 0, 0, 0); }
+void audio_play_melody(void) { send(CMD_MELODY, 0, 0, 0); }
+void audio_play_noise(uint32_t duration_ms) { send(CMD_NOISE, 0, 0, duration_ms); }
+void audio_play_click(void) { send(CMD_CLICK, 0, 0, 0); }
+void audio_stop(void) { send(CMD_STOP, 0, 0, 0); }

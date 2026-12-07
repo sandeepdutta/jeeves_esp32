@@ -1,0 +1,91 @@
+/*
+ * Commander - hardware bring-up firmware for the lcdwiki 4.0" ESP32-32E
+ * display module: ST7796S screen, XPT2046 touch and DAC speaker.
+ */
+#include "audio.h"
+#include "battery.h"
+#include "board.h"
+#include "display.h"
+#include "touch_cal.h"
+#include "ui.h"
+
+#include "esp_log.h"
+#include "esp_lvgl_port.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "nvs_flash.h"
+
+static const char *TAG = "commander";
+
+static void nvs_init(void)
+{
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(err);
+}
+
+static void gpio_basics_init(void)
+{
+    /* RGB LED is common-anode: drive high = off */
+    const gpio_config_t led = {
+        .pin_bit_mask = (1ULL << BOARD_LED_R) | (1ULL << BOARD_LED_G) | (1ULL << BOARD_LED_B),
+        .mode = GPIO_MODE_OUTPUT,
+    };
+    ESP_ERROR_CHECK(gpio_config(&led));
+    gpio_set_level(BOARD_LED_R, 1);
+    gpio_set_level(BOARD_LED_G, 1);
+    gpio_set_level(BOARD_LED_B, 1);
+
+    const gpio_config_t boot = {
+        .pin_bit_mask = 1ULL << BOARD_BOOT_BTN,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&boot));
+}
+
+static void on_calibrated(void)
+{
+    audio_play_tone(1500, 120);
+}
+
+void app_main(void)
+{
+    nvs_init();
+    gpio_basics_init();
+    ESP_ERROR_CHECK(battery_init());
+    ESP_ERROR_CHECK(audio_init());
+    ESP_ERROR_CHECK(display_init());
+
+    bool have_cal = touch_cal_load();
+    bool force_cal = gpio_get_level(BOARD_BOOT_BTN) == 0;   /* hold BOOT at reset */
+    if (force_cal) {
+        ESP_LOGI(TAG, "BOOT held: forcing touch calibration");
+    }
+
+    lvgl_port_lock(0);
+    lv_display_rotation_t rot = LV_DISPLAY_ROTATION_0;
+#if CONFIG_COMMANDER_ROTATION_90
+    rot = LV_DISPLAY_ROTATION_90;
+#elif CONFIG_COMMANDER_ROTATION_180
+    rot = LV_DISPLAY_ROTATION_180;
+#elif CONFIG_COMMANDER_ROTATION_270
+    rot = LV_DISPLAY_ROTATION_270;
+#endif
+    lv_display_set_rotation(display_get(), rot);
+    ui_create();
+    if (!have_cal || force_cal) {
+        touch_cal_start(on_calibrated);
+    }
+    lvgl_port_unlock();
+
+    /* Let LVGL draw the first frame before lighting the backlight. */
+    vTaskDelay(pdMS_TO_TICKS(150));
+    display_set_brightness(80);
+    audio_play_sweep(400, 1600, 250);   /* start-up chirp: speaker check */
+
+    ESP_LOGI(TAG, "up, free heap %u bytes", (unsigned)esp_get_free_heap_size());
+}

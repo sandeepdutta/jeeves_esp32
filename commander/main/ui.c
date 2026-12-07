@@ -1,0 +1,415 @@
+#include "ui.h"
+
+#include <stdio.h>
+
+#include "audio.h"
+#include "battery.h"
+#include "board.h"
+#include "display.h"
+#include "touch_cal.h"
+
+#include "esp_chip_info.h"
+#include "esp_flash.h"
+#include "esp_heap_caps.h"
+#include "esp_idf_version.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "lvgl.h"
+
+/* ============================== helpers ================================== */
+
+static lv_obj_t *make_btn(lv_obj_t *parent, const char *text, lv_event_cb_t cb, void *user)
+{
+    lv_obj_t *btn = lv_button_create(parent);
+    lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, user);
+    lv_obj_t *label = lv_label_create(btn);
+    lv_label_set_text(label, text);
+    lv_obj_center(label);
+    return btn;
+}
+
+static void column_layout(lv_obj_t *obj)
+{
+    lv_obj_set_flex_flow(obj, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(obj, 10, 0);
+    lv_obj_set_style_pad_all(obj, 10, 0);
+}
+
+/* ============================= Screen tab ================================ */
+
+static const struct {
+    const char *name;
+    uint32_t color;
+    uint32_t grad;          /* != color => horizontal gradient */
+    bool dark_text;
+} COLOR_TESTS[] = {
+    {"RED",        0xFF0000, 0xFF0000, false},
+    {"GREEN",      0x00FF00, 0x00FF00, true},
+    {"BLUE",       0x0000FF, 0x0000FF, false},
+    {"WHITE",      0xFFFFFF, 0xFFFFFF, true},
+    {"BLACK",      0x000000, 0x000000, false},
+    {"GREY RAMP",  0x000000, 0xFFFFFF, false},
+};
+#define COLOR_TEST_COUNT (sizeof(COLOR_TESTS) / sizeof(COLOR_TESTS[0]))
+
+static lv_obj_t *s_ctest;
+static lv_obj_t *s_ctest_label;
+static int s_ctest_idx;
+
+static void color_test_apply(void)
+{
+    const typeof(COLOR_TESTS[0]) *t = &COLOR_TESTS[s_ctest_idx];
+    lv_obj_set_style_bg_color(s_ctest, lv_color_hex(t->color), 0);
+    lv_obj_set_style_bg_grad_color(s_ctest, lv_color_hex(t->grad), 0);
+    lv_obj_set_style_bg_grad_dir(s_ctest, t->grad != t->color ? LV_GRAD_DIR_HOR : LV_GRAD_DIR_NONE, 0);
+    lv_obj_set_style_text_color(s_ctest_label, t->dark_text ? lv_color_black() : lv_color_white(), 0);
+    lv_label_set_text_fmt(s_ctest_label, "%s\n\n%d / %d - tap for next", t->name,
+                          s_ctest_idx + 1, (int)COLOR_TEST_COUNT);
+}
+
+static void color_test_click_cb(lv_event_t *e)
+{
+    (void)e;
+    if (++s_ctest_idx >= (int)COLOR_TEST_COUNT) {
+        lv_obj_delete(s_ctest);
+        s_ctest = NULL;
+        return;
+    }
+    color_test_apply();
+}
+
+static void color_test_open_cb(lv_event_t *e)
+{
+    (void)e;
+    s_ctest = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(s_ctest);
+    lv_obj_set_size(s_ctest, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_opa(s_ctest, LV_OPA_COVER, 0);
+    lv_obj_set_clickable(s_ctest, true);
+    lv_obj_add_event_cb(s_ctest, color_test_click_cb, LV_EVENT_CLICKED, NULL);
+
+    s_ctest_label = lv_label_create(s_ctest);
+    lv_obj_set_style_text_font(s_ctest_label, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_align(s_ctest_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(s_ctest_label);
+
+    s_ctest_idx = 0;
+    color_test_apply();
+}
+
+static void brightness_cb(lv_event_t *e)
+{
+    lv_obj_t *slider = lv_event_get_target(e);
+    lv_obj_t *label = lv_event_get_user_data(e);
+    int v = lv_slider_get_value(slider);
+    display_set_brightness(v);
+    lv_label_set_text_fmt(label, "Backlight: %d %%", v);
+}
+
+static void rotation_cb(lv_event_t *e)
+{
+    lv_obj_t *dd = lv_event_get_target(e);
+    lv_display_set_rotation(display_get(), (lv_display_rotation_t)lv_dropdown_get_selected(dd));
+}
+
+static void build_screen_tab(lv_obj_t *tab)
+{
+    column_layout(tab);
+
+    lv_obj_t *title = lv_label_create(tab);
+    lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
+    lv_label_set_text(title, "ST7796S 320x480 SPI");
+
+    /* Colour-order check: these must read Red / Green / Blue */
+    lv_obj_t *row = lv_obj_create(tab);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, LV_PCT(100), 50);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row, 6, 0);
+    const uint32_t rgb[] = {0xFF0000, 0x00FF00, 0x0000FF};
+    const char *names[] = {"Red", "Green", "Blue"};
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *sw = lv_obj_create(row);
+        lv_obj_remove_style_all(sw);
+        lv_obj_set_flex_grow(sw, 1);
+        lv_obj_set_height(sw, LV_PCT(100));
+        lv_obj_set_style_radius(sw, 6, 0);
+        lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(sw, lv_color_hex(rgb[i]), 0);
+        lv_obj_t *l = lv_label_create(sw);
+        lv_label_set_text(l, names[i]);
+        lv_obj_set_style_text_color(l, i == 1 ? lv_color_black() : lv_color_white(), 0);
+        lv_obj_center(l);
+    }
+
+    lv_obj_t *btn = make_btn(tab, LV_SYMBOL_IMAGE "  Full-screen colour test", color_test_open_cb, NULL);
+    lv_obj_set_width(btn, LV_PCT(100));
+
+    lv_obj_t *bl_label = lv_label_create(tab);
+    lv_obj_t *slider = lv_slider_create(tab);
+    lv_obj_set_width(slider, LV_PCT(95));
+    lv_slider_set_range(slider, 5, 100);
+    lv_slider_set_value(slider, 80, LV_ANIM_OFF);
+    lv_label_set_text(bl_label, "Backlight: 80 %");
+    lv_obj_add_event_cb(slider, brightness_cb, LV_EVENT_VALUE_CHANGED, bl_label);
+
+    lv_obj_t *rot_label = lv_label_create(tab);
+    lv_label_set_text(rot_label, "Rotation (degrees):");
+    lv_obj_t *dd = lv_dropdown_create(tab);
+    lv_dropdown_set_options(dd, "0\n90\n180\n270");
+    lv_dropdown_set_selected(dd, lv_display_get_rotation(display_get()));
+    lv_obj_add_event_cb(dd, rotation_cb, LV_EVENT_VALUE_CHANGED, NULL);
+}
+
+/* ============================== Touch tab ================================ */
+
+#define DOT_COUNT 120
+#define DOT_SIZE  8
+
+static lv_obj_t *s_pad;
+static lv_obj_t *s_dots[DOT_COUNT];
+static int s_dot_next;
+static lv_obj_t *s_touch_label;
+
+static void pad_pressing_cb(lv_event_t *e)
+{
+    (void)e;
+    lv_point_t p;
+    lv_indev_get_point(lv_indev_active(), &p);
+    lv_area_t a;
+    lv_obj_get_coords(s_pad, &a);
+    if (p.x < a.x1 || p.x > a.x2 || p.y < a.y1 || p.y > a.y2) {
+        return;
+    }
+    lv_obj_t *dot = s_dots[s_dot_next];
+    if (!dot) {
+        dot = lv_obj_create(s_pad);
+        lv_obj_remove_style_all(dot);
+        lv_obj_set_size(dot, DOT_SIZE, DOT_SIZE);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(dot, lv_palette_main(LV_PALETTE_ORANGE), 0);
+        lv_obj_set_clickable(dot, false);
+        lv_obj_set_ignore_layout(dot, true);
+        s_dots[s_dot_next] = dot;
+    }
+    lv_obj_set_pos(dot, p.x - a.x1 - DOT_SIZE / 2, p.y - a.y1 - DOT_SIZE / 2);
+    s_dot_next = (s_dot_next + 1) % DOT_COUNT;
+}
+
+static void pad_clear_cb(lv_event_t *e)
+{
+    (void)e;
+    for (int i = 0; i < DOT_COUNT; i++) {
+        if (s_dots[i]) {
+            lv_obj_delete(s_dots[i]);
+            s_dots[i] = NULL;
+        }
+    }
+    s_dot_next = 0;
+}
+
+static void recal_cb(lv_event_t *e)
+{
+    (void)e;
+    pad_clear_cb(NULL);
+    touch_cal_start(NULL);
+}
+
+static void touch_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    uint16_t rx, ry, z;
+    bool pressed = touch_cal_get_raw(&rx, &ry, &z);
+    lv_point_t p = {0};
+    lv_indev_get_point(display_get_touch(), &p);
+    lv_label_set_text_fmt(s_touch_label,
+                          "%s   raw x:%4u y:%4u z:%4u\nscreen x:%3d y:%3d   %s",
+                          pressed ? LV_SYMBOL_OK " pressed" : "released",
+                          rx, ry, z, (int)p.x, (int)p.y,
+                          touch_cal_is_valid() ? "calibrated" : "NOT calibrated");
+}
+
+static void build_touch_tab(lv_obj_t *tab)
+{
+    column_layout(tab);
+    lv_obj_set_scrollable(tab, false);
+
+    s_touch_label = lv_label_create(tab);
+    lv_label_set_text(s_touch_label, "Draw in the box below");
+
+    s_pad = lv_obj_create(tab);
+    lv_obj_set_width(s_pad, LV_PCT(100));
+    lv_obj_set_flex_grow(s_pad, 1);
+    lv_obj_set_style_pad_all(s_pad, 0, 0);
+    lv_obj_set_style_bg_color(s_pad, lv_color_hex(0x101820), 0);
+    lv_obj_set_scrollable(s_pad, false);
+    lv_obj_add_event_cb(s_pad, pad_pressing_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(s_pad, pad_pressing_cb, LV_EVENT_PRESSED, NULL);
+
+    lv_obj_t *row = lv_obj_create(tab);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row, 10, 0);
+    lv_obj_t *b1 = make_btn(row, LV_SYMBOL_TRASH " Clear", pad_clear_cb, NULL);
+    lv_obj_set_flex_grow(b1, 1);
+    lv_obj_t *b2 = make_btn(row, LV_SYMBOL_REFRESH " Calibrate", recal_cb, NULL);
+    lv_obj_set_flex_grow(b2, 1);
+
+    lv_timer_create(touch_timer_cb, 100, NULL);
+}
+
+/* ============================== Sound tab ================================ */
+
+static lv_obj_t *s_freq_slider;
+
+static void volume_cb(lv_event_t *e)
+{
+    lv_obj_t *slider = lv_event_get_target(e);
+    lv_obj_t *label = lv_event_get_user_data(e);
+    int v = lv_slider_get_value(slider);
+    audio_set_volume(v);
+    lv_label_set_text_fmt(label, LV_SYMBOL_VOLUME_MAX " Volume: %d %%", v);
+}
+
+static void freq_cb(lv_event_t *e)
+{
+    lv_obj_t *slider = lv_event_get_target(e);
+    lv_obj_t *label = lv_event_get_user_data(e);
+    lv_label_set_text_fmt(label, "Tone frequency: %d Hz", (int)lv_slider_get_value(slider));
+}
+
+typedef enum { SND_TONE, SND_BEEP, SND_SWEEP, SND_SCALE, SND_MELODY, SND_NOISE, SND_STOP } snd_t;
+
+static void sound_btn_cb(lv_event_t *e)
+{
+    switch ((snd_t)(intptr_t)lv_event_get_user_data(e)) {
+    case SND_TONE:   audio_play_tone(lv_slider_get_value(s_freq_slider), 1500); break;
+    case SND_BEEP:   audio_play_tone(1000, 300); break;
+    case SND_SWEEP:  audio_play_sweep(100, 8000, 4000); break;
+    case SND_SCALE:  audio_play_scale(); break;
+    case SND_MELODY: audio_play_melody(); break;
+    case SND_NOISE:  audio_play_noise(1500); break;
+    case SND_STOP:   audio_stop(); break;
+    }
+}
+
+static void build_sound_tab(lv_obj_t *tab)
+{
+    column_layout(tab);
+
+    lv_obj_t *vol_label = lv_label_create(tab);
+    lv_label_set_text_fmt(vol_label, LV_SYMBOL_VOLUME_MAX " Volume: %d %%", audio_get_volume());
+    lv_obj_t *vol = lv_slider_create(tab);
+    lv_obj_set_width(vol, LV_PCT(95));
+    lv_slider_set_range(vol, 0, 100);
+    lv_slider_set_value(vol, audio_get_volume(), LV_ANIM_OFF);
+    lv_obj_add_event_cb(vol, volume_cb, LV_EVENT_VALUE_CHANGED, vol_label);
+
+    lv_obj_t *freq_label = lv_label_create(tab);
+    lv_label_set_text(freq_label, "Tone frequency: 440 Hz");
+    s_freq_slider = lv_slider_create(tab);
+    lv_obj_set_width(s_freq_slider, LV_PCT(95));
+    lv_slider_set_range(s_freq_slider, 100, 5000);
+    lv_slider_set_value(s_freq_slider, 440, LV_ANIM_OFF);
+    lv_obj_add_event_cb(s_freq_slider, freq_cb, LV_EVENT_VALUE_CHANGED, freq_label);
+
+    lv_obj_t *grid = lv_obj_create(tab);
+    lv_obj_remove_style_all(grid);
+    lv_obj_set_size(grid, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_row(grid, 10, 0);
+    lv_obj_set_style_pad_column(grid, 10, 0);
+
+    static const struct { const char *text; snd_t id; } BTNS[] = {
+        {LV_SYMBOL_PLAY " Play tone",    SND_TONE},
+        {LV_SYMBOL_BELL " Beep 1 kHz",   SND_BEEP},
+        {"Sweep 100-8k",                 SND_SWEEP},
+        {LV_SYMBOL_AUDIO " Scale",       SND_SCALE},
+        {LV_SYMBOL_AUDIO " Melody",      SND_MELODY},
+        {"White noise",                  SND_NOISE},
+        {LV_SYMBOL_STOP " Stop",         SND_STOP},
+    };
+    for (size_t i = 0; i < sizeof(BTNS) / sizeof(BTNS[0]); i++) {
+        lv_obj_t *b = make_btn(grid, BTNS[i].text, sound_btn_cb, (void *)(intptr_t)BTNS[i].id);
+        lv_obj_set_width(b, LV_PCT(47));
+        lv_obj_set_height(b, 48);
+        if (BTNS[i].id == SND_STOP) {
+            lv_obj_set_style_bg_color(b, lv_palette_main(LV_PALETTE_RED), 0);
+        }
+    }
+}
+
+/* =============================== Info tab ================================ */
+
+static lv_obj_t *s_info_label;
+
+static void info_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    esp_chip_info_t chip;
+    esp_chip_info(&chip);
+    uint32_t flash = 0;
+    esp_flash_get_size(NULL, &flash);
+
+    int64_t up = esp_timer_get_time() / 1000000;
+    int bat = battery_pin_mv();
+    float k[6];
+    touch_cal_get_coeffs(k);
+
+    lv_label_set_text_fmt(s_info_label,
+        "Chip: ESP32 rev v%d.%d, %d cores\n"
+        "Flash: %lu MB\n"
+        "ESP-IDF: %s\n"
+        "LVGL: %d.%d.%d\n"
+        "Heap free: %u kB (min %u kB)\n"
+        "Largest block: %u kB\n"
+        "Uptime: %02d:%02d:%02d\n"
+        "Display: %dx%d @ %d MHz SPI\n"
+        "Audio: %s, volume %d %%\n"
+        "Battery pin IO34: %d mV\n"
+        "  (~%d mV if 1:%d divider)\n"
+        "Touch: %s\n"
+        "  x = %.3f rx %+.3f ry %+.0f\n"
+        "  y = %.3f rx %+.3f ry %+.0f",
+        chip.revision / 100, chip.revision % 100, chip.cores,
+        (unsigned long)(flash / (1024 * 1024)),
+        esp_get_idf_version(),
+        LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH,
+        (unsigned)(esp_get_free_heap_size() / 1024),
+        (unsigned)(esp_get_minimum_free_heap_size() / 1024),
+        (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT) / 1024),
+        (int)(up / 3600), (int)(up / 60 % 60), (int)(up % 60),
+        (int)lv_display_get_horizontal_resolution(display_get()),
+        (int)lv_display_get_vertical_resolution(display_get()),
+        CONFIG_COMMANDER_LCD_SPI_MHZ,
+        audio_is_playing() ? "playing" : "idle", audio_get_volume(),
+        bat, bat * BATTERY_DIVIDER, BATTERY_DIVIDER,
+        touch_cal_is_valid() ? "calibrated" : "not calibrated",
+        (double)k[0], (double)k[1], (double)k[2], (double)k[3], (double)k[4], (double)k[5]);
+}
+
+static void build_info_tab(lv_obj_t *tab)
+{
+    column_layout(tab);
+    s_info_label = lv_label_create(tab);
+    info_timer_cb(NULL);
+    lv_timer_create(info_timer_cb, 1000, NULL);
+}
+
+/* ================================ Root ==================================== */
+
+void ui_create(void)
+{
+    lv_obj_t *scr = lv_screen_active();
+    lv_obj_t *tv = lv_tabview_create(scr);
+    lv_tabview_set_tab_bar_size(tv, 44);
+    /* No swipe between tabs: it would fight with drawing on the touch pad. */
+    lv_obj_set_scrollable(lv_tabview_get_content(tv), false);
+
+    build_screen_tab(lv_tabview_add_tab(tv, "Screen"));
+    build_touch_tab(lv_tabview_add_tab(tv, "Touch"));
+    build_sound_tab(lv_tabview_add_tab(tv, "Sound"));
+    build_info_tab(lv_tabview_add_tab(tv, "Info"));
+}
