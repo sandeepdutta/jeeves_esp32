@@ -45,9 +45,10 @@
 #define BOARD_SD_MISO           GPIO_NUM_19
 
 /*
- * Free pins for future peripherals (microphone, joystick):
- *   I2C header : SCL IO25, SDA IO32
- *   SPI header : CS IO21 (+ SD bus IO18/19/23)
- *   Input-only : IO35, IO39 (ADC1_CH7 / ADC1_CH3, good for joystick axes)
- * Note: I2S0 is used by the DAC audio path; a microphone should use I2S1.
+ * Planned expansion wiring (see README "Expansion wiring"); SD card unused:
+ *   INMP441 mic (I2S1), SPI header : SCK IO18, WS IO19, SD IO23
+ *   Joystick, 2-pin header        : VRx IO35, VRy IO39 (ADC1, stick on 3.3 V)
+ *   Joystick + buttons, I2C header: SW IO32, extra button IO25 (pull-ups)
+ *   Spare, SPI header             : IO21
+ * I2S0 is used by the DAC audio path.
  */

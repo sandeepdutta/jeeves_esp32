@@ -16,8 +16,8 @@ Module docs: <https://www.lcdwiki.com/4.0inch_ESP32-32E_Display>
 | Audio     | DAC GPIO26 to FM8002E amplifier, amp enable GPIO4 (**low = on**) |
 | RGB LED   | R 22, G 16, B 17 (common anode, low = on). The firmware turns it off. |
 | Battery   | ADC IO34 |
-| microSD   | CS 5, MOSI 23, SCLK 18, MISO 19 (not used yet) |
-| Free pins | I2C header SCL 25 / SDA 32, SPI header CS 21, input-only IO35 / IO39 |
+| microSD   | CS 5, MOSI 23, SCLK 18, MISO 19. **Not used**: the bus pins go to the mic (see below) |
+| Expansion | I2C header 25 / 32, SPI header 21 / 18 / 19 / 23, 2-pin header 35 / 39 (input only). See [Expansion wiring](#expansion-wiring-planned) |
 
 All pins are in [main/board.h](main/board.h).
 
@@ -82,13 +82,54 @@ The worst case (100 % backlight, 100 % volume, 100 Hz tone, full sweep, noise)
 is stable with these limits. With a LiPo connected or a stronger 5 V supply you
 can probably raise the ceiling.
 
-## Notes for the next steps
+## Expansion wiring (planned)
 
-- **Microphone:** the DAC stream uses I2S0, so use **I2S1** for an I2S/PDM mic,
-  for example WS 25, SCK/DATA on 32/21. Or use an analog mic on IO35 or IO39 (ADC1).
-- **Joystick:** IO35 and IO39 are input-only ADC1 pins, good for X/Y. Use IO21
-  or an I2C expander on 25/32 for the push button.
-- Wi-Fi and ADC1 can coexist. ADC2 can't be used while Wi-Fi is on.
+Mic and joystick each get their own connectors, so their cables never share a
+plug. The microSD card isn't used, which frees its bus pins on the SPI header.
+
+### Microphone (INMP441) → SPI header
+
+| INMP441 | Board | Notes |
+|---------|-------|-------|
+| SCK     | IO18  | I2S1 bit clock |
+| WS      | IO19  | I2S1 word select |
+| SD      | IO23  | I2S1 data in |
+| L/R     | GND   | Left channel |
+| VDD     | 3.3 V | The SPI header has no power pins. Use the serial header if it carries 3.3 V, otherwise splice from the I2C header |
+| GND     | GND   | |
+
+The speaker's DAC stream uses I2S0, so the mic goes on **I2S1**. Mic data
+stays off IO36/IO39: on the ESP32 those pins glitch low whenever the ADC runs.
+
+### Joystick (KY-023 style, potentiometer) → 2-pin header + I2C header
+
+| Joystick | Board  | Header |
+|----------|--------|--------|
+| VRx      | IO35   | 2-pin (ADC1_CH7) |
+| VRy      | IO39   | 2-pin (ADC1_CH3) |
+| SW       | IO32   | I2C (internal pull-up) |
+| +5V      | **3.3 V** | I2C. Power the stick from 3.3 V, **never 5 V** |
+| GND      | GND    | I2C |
+
+The "+5V" pin is only a label. A potentiometer joystick outputs a fraction of
+its supply, so on 3.3 V the axes span 0–3.3 V and rest near 1.65 V. Powered
+from 5 V, the axis outputs would exceed the ESP32's 3.6 V absolute maximum.
+The axes use ADC1 because ADC2 is unavailable while Wi-Fi is on.
+
+### Buttons
+
+| Button       | Board | Header |
+|--------------|-------|--------|
+| Extra button | IO25 to GND | I2C (internal pull-up) |
+| Spare        | IO21  | SPI (free for one more button) |
+
+### Before wiring
+
+Use a multimeter to confirm which pins on the I2C and serial headers carry
+3.3 V and GND. The lcdwiki page doesn't document the header power pins.
+
+### Other notes
+
 - Battery: the IO34 divider ratio isn't documented. The Info tab assumes 1:2.
   Check it with a multimeter.
 
