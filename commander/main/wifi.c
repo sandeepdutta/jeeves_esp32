@@ -13,7 +13,6 @@
 static const char *TAG = "wifi";
 
 #define RETRY_DELAY_MS 3000
-#define WIFI_TX_POWER_QDBM 40     /* 10 dBm: full 20 dBm browns out USB power */
 
 static wifi_status_t s_st;
 static TimerHandle_t s_retry_timer;
@@ -80,11 +79,19 @@ esp_err_t wifi_init(void)
     wifi_config_t cfg = { 0 };
     strlcpy((char *)cfg.sta.ssid, CONFIG_ESP_WIFI_SSID, sizeof(cfg.sta.ssid));
     strlcpy((char *)cfg.sta.password, CONFIG_ESP_WIFI_PASSWORD, sizeof(cfg.sta.password));
+    /* The network has more than one AP (mesh): scan every channel and join
+     * the strongest instead of the first one found. */
+    cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    cfg.sta.failure_retry_cnt = 2;
+    /* Zero-init would leave SAE on slow hunt-and-peck only, whose first
+     * handshake timed out (reason 204). Prefer H2E, fall back if needed. */
+    cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "mode");
     ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_STA, &cfg), TAG, "config");
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "start");
-    /* Unit 0.25 dBm. Also capped at build time (ESP_PHY_MAX_WIFI_TX_POWER). */
-    esp_wifi_set_max_tx_power(WIFI_TX_POWER_QDBM);
+    /* Unit 0.25 dBm. Kept below the 20 dBm default: see sdkconfig.defaults. */
+    esp_wifi_set_max_tx_power(CONFIG_ESP_PHY_MAX_WIFI_TX_POWER * 4);
     return ESP_OK;
 }
 
