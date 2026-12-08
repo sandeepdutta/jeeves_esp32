@@ -31,6 +31,10 @@ idf.py build
 idf.py -p /dev/ttyUSB0 -b 921600 flash monitor
 ```
 
+Wi-Fi credentials go in the git-ignored `sdkconfig.local`. Copy
+`sdkconfig.local.example`, fill it in, then delete `sdkconfig` so the build
+picks the values up.
+
 On the first build the component manager downloads `esp_lcd_st7796`,
 `esp_lcd_touch_xpt2046`, `esp_lvgl_port` and LVGL 9.
 
@@ -60,6 +64,24 @@ On the first build the component manager downloads `esp_lcd_st7796`,
 | Default rotation | 0 (portrait) | Can also be changed at run time on the Screen tab |
 | Audio sample rate | 22050 Hz | The ESP32 DAC DMA clock can't go below about 19.6 kHz |
 | Speaker amplitude ceiling | 35 % | See the power note below |
+
+## Wi-Fi
+
+The board joins the network set in `sdkconfig.local` at boot. The Info tab
+shows the SSID, IP address and signal, or the reconnect count and the last
+disconnect reason.
+
+Two limits keep it from browning out the board on USB power:
+
+- **Wi-Fi starts before the backlight turns on.** The radio's start-up surge
+  plus the backlight put the board into a POWERON reset loop. The screen
+  stays dark for about 2 s at boot while Wi-Fi starts. If auto-start is
+  turned off (`COMMANDER_WIFI_AUTOSTART`), the Info tab's **Connect Wi-Fi**
+  button does the same, dimming the backlight while the radio starts.
+- **Transmit power is capped at 10 dBm** (`CONFIG_ESP_PHY_MAX_WIFI_TX_POWER`).
+  The cap alone didn't stop the resets, but it lowers the current peaks.
+  With a stronger supply, try raising it to improve range: at 10 dBm the
+  test network read about −75 dBm and needed a couple of retries to connect.
 
 ## Speaker and USB power (measured)
 
@@ -130,8 +152,9 @@ Use a multimeter to confirm which pins on the I2C and serial headers carry
 
 ### Other notes
 
-- Battery: the IO34 divider ratio isn't documented. The Info tab assumes 1:2.
-  Check it with a multimeter.
+- Battery: the IO34 divider ratio isn't documented. The Info tab and serial
+  log (every 10 s) assume 1:2. A LiPo read 3.99–4.05 V with that ratio,
+  which is plausible, but confirm it with a multimeter.
 
 ## Layout
 
@@ -143,5 +166,6 @@ main/
   audio.c/h      DAC streaming task: tones, sweeps, notes, noise
   battery.c/h    IO34 ADC reading
   ui.c/h         LVGL test UI
+  wifi.c/h       Wi-Fi station: connect, retry, status
   main.c         start-up
 ```

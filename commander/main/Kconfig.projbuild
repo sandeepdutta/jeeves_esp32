@@ -1,5 +1,25 @@
 menu "Commander"
 
+    config ESP_WIFI_SSID
+        string "Wi-Fi SSID"
+        default ""
+        help
+            Set in the git-ignored sdkconfig.local (see sdkconfig.local.example).
+            Empty disables Wi-Fi.
+
+    config ESP_WIFI_PASSWORD
+        string "Wi-Fi password"
+        default ""
+
+    config COMMANDER_WIFI_AUTOSTART
+        bool "Start Wi-Fi at boot"
+        default y
+        help
+            Wi-Fi is started before the backlight is switched on: on USB
+            power the radio's start-up surge plus the backlight browned the
+            board out into a reset loop. Off: start it from the Info tab
+            ("Connect Wi-Fi"), which also dims the backlight while starting.
+
     config COMMANDER_LCD_SPI_MHZ
         int "LCD SPI clock (MHz)"
         range 10 80

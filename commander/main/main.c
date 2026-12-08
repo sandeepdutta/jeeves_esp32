@@ -8,6 +8,7 @@
 #include "display.h"
 #include "touch_cal.h"
 #include "ui.h"
+#include "wifi.h"
 
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
@@ -47,6 +48,18 @@ static void gpio_basics_init(void)
     ESP_ERROR_CHECK(gpio_config(&boot));
 }
 
+/* Log battery pin voltage every 10 s; a rising trend on USB means charging. */
+static void battery_log_task(void *arg)
+{
+    (void)arg;
+    while (true) {
+        int mv = battery_pin_mv();
+        ESP_LOGI("battery", "IO34 %d mV, battery ~%d mV (assuming 1:%d divider)",
+                 mv, mv * BATTERY_DIVIDER, BATTERY_DIVIDER);
+        vTaskDelay(pdMS_TO_TICKS(10000));
+    }
+}
+
 static void on_calibrated(void)
 {
     audio_play_tone(1500, 120);
@@ -82,10 +95,18 @@ void app_main(void)
     }
     lvgl_port_unlock();
 
+#if CONFIG_COMMANDER_WIFI_AUTOSTART
+    /* Start the radio while the backlight is still off: on weak USB power
+     * its start-up surge plus the backlight browns the board out. */
+    ESP_ERROR_CHECK(wifi_init());
+    vTaskDelay(pdMS_TO_TICKS(2000));
+#else
     /* Let LVGL draw the first frame before lighting the backlight. */
     vTaskDelay(pdMS_TO_TICKS(150));
+#endif
     display_set_brightness(80);
     audio_play_sweep(400, 1600, 250);   /* start-up chirp: speaker check */
 
+    xTaskCreate(battery_log_task, "bat_log", 3072, NULL, 2, NULL);
     ESP_LOGI(TAG, "up, free heap %u bytes", (unsigned)esp_get_free_heap_size());
 }

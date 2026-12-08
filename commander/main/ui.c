@@ -7,10 +7,14 @@
 #include "board.h"
 #include "display.h"
 #include "touch_cal.h"
+#include "wifi.h"
 
 #include "esp_chip_info.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_idf_version.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -344,6 +348,7 @@ static void build_sound_tab(lv_obj_t *tab)
 /* =============================== Info tab ================================ */
 
 static lv_obj_t *s_info_label;
+static lv_obj_t *s_wifi_btn;
 
 static void info_timer_cb(lv_timer_t *t)
 {
@@ -357,6 +362,22 @@ static void info_timer_cb(lv_timer_t *t)
     int bat = battery_pin_mv();
     float k[6];
     touch_cal_get_coeffs(k);
+    wifi_status_t w;
+    wifi_get_status(&w);
+    if (s_wifi_btn && w.started) {
+        lv_obj_set_state(s_wifi_btn, LV_STATE_DISABLED, true);
+    }
+    char wifi_line[96];
+    if (!w.started) {
+        snprintf(wifi_line, sizeof(wifi_line), "not started");
+    } else if (!w.configured) {
+        snprintf(wifi_line, sizeof(wifi_line), "off (no SSID set)");
+    } else if (w.connected) {
+        snprintf(wifi_line, sizeof(wifi_line), "%s\n  IP %s, %d dBm", w.ssid, w.ip, w.rssi);
+    } else {
+        snprintf(wifi_line, sizeof(wifi_line), "%s\n  connecting... (drops %d, reason %d)",
+                 w.ssid, w.disconnects, w.last_reason);
+    }
 
     lv_label_set_text_fmt(s_info_label,
         "Chip: ESP32 rev v%d.%d, %d cores\n"
@@ -366,6 +387,7 @@ static void info_timer_cb(lv_timer_t *t)
         "Heap free: %u kB (min %u kB)\n"
         "Largest block: %u kB\n"
         "Uptime: %02d:%02d:%02d\n"
+        "Wi-Fi: %s\n"
         "Display: %dx%d @ %d MHz SPI\n"
         "Audio: %s, volume %d %%\n"
         "Battery pin IO34: %d mV\n"
@@ -381,6 +403,7 @@ static void info_timer_cb(lv_timer_t *t)
         (unsigned)(esp_get_minimum_free_heap_size() / 1024),
         (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT) / 1024),
         (int)(up / 3600), (int)(up / 60 % 60), (int)(up % 60),
+        wifi_line,
         (int)lv_display_get_horizontal_resolution(display_get()),
         (int)lv_display_get_vertical_resolution(display_get()),
         CONFIG_COMMANDER_LCD_SPI_MHZ,
@@ -390,9 +413,43 @@ static void info_timer_cb(lv_timer_t *t)
         (double)k[0], (double)k[1], (double)k[2], (double)k[3], (double)k[4], (double)k[5]);
 }
 
+/*
+ * Start Wi-Fi with the backlight off: the radio's power-up surge plus the
+ * backlight browns out the board on weak USB power. Runs in its own task so
+ * the LVGL task isn't blocked.
+ */
+static void wifi_start_task(void *arg)
+{
+    (void)arg;
+    int prev = display_get_brightness();
+    ESP_LOGI("ui", "Wi-Fi start: backlight off");
+    display_set_brightness(0);
+    vTaskDelay(pdMS_TO_TICKS(100));
+    ESP_LOGI("ui", "Wi-Fi start: init");
+    wifi_init();
+    vTaskDelay(pdMS_TO_TICKS(2000));
+    ESP_LOGI("ui", "Wi-Fi start: backlight restored to %d %%", prev);
+    display_set_brightness(prev);
+    vTaskDelete(NULL);
+}
+
+static void wifi_btn_cb(lv_event_t *e)
+{
+    wifi_status_t w;
+    wifi_get_status(&w);
+    if (w.started) {
+        return;
+    }
+    lv_obj_t *btn = lv_event_get_target(e);
+    lv_obj_set_state(btn, LV_STATE_DISABLED, true);
+    xTaskCreate(wifi_start_task, "wifi_start", 4096, NULL, 5, NULL);
+}
+
 static void build_info_tab(lv_obj_t *tab)
 {
     column_layout(tab);
+    s_wifi_btn = make_btn(tab, LV_SYMBOL_WIFI " Connect Wi-Fi", wifi_btn_cb, NULL);
+    lv_obj_set_width(s_wifi_btn, LV_PCT(100));
     s_info_label = lv_label_create(tab);
     info_timer_cb(NULL);
     lv_timer_create(info_timer_cb, 1000, NULL);

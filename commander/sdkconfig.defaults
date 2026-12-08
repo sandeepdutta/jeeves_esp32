@@ -18,3 +18,7 @@ CONFIG_LV_DEF_REFR_PERIOD=20
 
 # Touch: raw ADC values are mapped by our own calibration (touch_cal.c)
 CONFIG_XPT2046_CONVERT_ADC_TO_COORDS=n
+
+# Wi-Fi: cap TX power. At 20 dBm the radio's current spikes brown out the
+# board on USB power (POWERON reset loop ~1.1 s after boot).
+CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=10
