@@ -20,6 +20,14 @@ menu "Commander"
             board out into a reset loop. Off: start it from the Info tab
             ("Connect Wi-Fi"), which also dims the backlight while starting.
 
+    config COMMANDER_AUTO_SLEEP_MIN
+        int "Deep sleep after N minutes without a touch (0 = never)"
+        range 0 120
+        default 5
+        help
+            Also: long-press BOOT (1.5 s) or the Sleep button on the Info
+            tab. Wakes on the BOOT button.
+
     config COMMANDER_LCD_SPI_MHZ
         int "LCD SPI clock (MHz)"
         range 10 80

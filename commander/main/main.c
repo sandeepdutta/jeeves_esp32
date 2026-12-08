@@ -6,6 +6,7 @@
 #include "battery.h"
 #include "board.h"
 #include "display.h"
+#include "power.h"
 #include "touch_cal.h"
 #include "ui.h"
 #include "wifi.h"
@@ -67,6 +68,7 @@ static void on_calibrated(void)
 
 void app_main(void)
 {
+    power_early_init();
     nvs_init();
     gpio_basics_init();
     ESP_ERROR_CHECK(battery_init());
@@ -74,7 +76,9 @@ void app_main(void)
     ESP_ERROR_CHECK(display_init());
 
     bool have_cal = touch_cal_load();
-    bool force_cal = gpio_get_level(BOARD_BOOT_BTN) == 0;   /* hold BOOT at reset */
+    /* Hold BOOT at reset to recalibrate; not on a BOOT wake from sleep,
+     * where the button is still down. */
+    bool force_cal = !power_woke_from_sleep() && gpio_get_level(BOARD_BOOT_BTN) == 0;
     if (force_cal) {
         ESP_LOGI(TAG, "BOOT held: forcing touch calibration");
     }
@@ -107,6 +111,7 @@ void app_main(void)
     display_set_brightness(80);
     audio_play_sweep(400, 1600, 250);   /* start-up chirp: speaker check */
 
+    power_init();
     xTaskCreate(battery_log_task, "bat_log", 3072, NULL, 2, NULL);
     ESP_LOGI(TAG, "up, free heap %u bytes", (unsigned)esp_get_free_heap_size());
 }
