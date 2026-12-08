@@ -78,10 +78,21 @@ Two limits keep it from browning out the board on USB power:
   stays dark for about 2 s at boot while Wi-Fi starts. If auto-start is
   turned off (`COMMANDER_WIFI_AUTOSTART`), the Info tab's **Connect Wi-Fi**
   button does the same, dimming the backlight while the radio starts.
-- **Transmit power is capped at 10 dBm** (`CONFIG_ESP_PHY_MAX_WIFI_TX_POWER`).
-  The cap alone didn't stop the resets, but it lowers the current peaks.
-  With a stronger supply, try raising it to improve range: at 10 dBm the
-  test network read about −75 dBm and needed a couple of retries to connect.
+- **Transmit power is capped at 14 dBm** (`CONFIG_ESP_PHY_MAX_WIFI_TX_POWER`,
+  default 20). The cap alone didn't stop the resets, but it lowers the current
+  peaks. 14 dBm booted cleanly 3 out of 3 times; raise it further only with a
+  stronger supply.
+
+Connection settings (`wifi.c`), tuned for a network with two access points
+broadcasting the same SSID:
+
+- Scan all channels and join the strongest access point, rather than the
+  first one found.
+- WPA3 key exchange allows H2E with hunt-and-peck as fallback. A
+  zero-initialised config left it on hunt-and-peck only, and the first
+  handshake timed out (reason 204).
+
+With these settings, connect time dropped from 24–30 s to 5–16 s.
 
 ## Speaker and USB power (measured)
 
