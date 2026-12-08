@@ -18,3 +18,6 @@ typedef struct {
 esp_err_t wifi_init(void);
 
 void wifi_get_status(wifi_status_t *st);
+
+/* Disconnect and power the radio down (before deep sleep). */
+void wifi_stop(void);

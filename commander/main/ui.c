@@ -8,6 +8,7 @@
 #include "display.h"
 #include "touch_cal.h"
 #include "wifi.h"
+#include "power.h"
 
 #include "esp_chip_info.h"
 #include "esp_flash.h"
@@ -386,7 +387,7 @@ static void info_timer_cb(lv_timer_t *t)
         "LVGL: %d.%d.%d\n"
         "Heap free: %u kB (min %u kB)\n"
         "Largest block: %u kB\n"
-        "Uptime: %02d:%02d:%02d\n"
+        "Uptime: %02d:%02d:%02d (%s)\n"
         "Wi-Fi: %s\n"
         "Display: %dx%d @ %d MHz SPI\n"
         "Audio: %s, volume %d %%\n"
@@ -403,6 +404,7 @@ static void info_timer_cb(lv_timer_t *t)
         (unsigned)(esp_get_minimum_free_heap_size() / 1024),
         (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT) / 1024),
         (int)(up / 3600), (int)(up / 60 % 60), (int)(up % 60),
+        power_woke_from_sleep() ? "woke from sleep" : "cold boot",
         wifi_line,
         (int)lv_display_get_horizontal_resolution(display_get()),
         (int)lv_display_get_vertical_resolution(display_get()),
@@ -445,11 +447,20 @@ static void wifi_btn_cb(lv_event_t *e)
     xTaskCreate(wifi_start_task, "wifi_start", 4096, NULL, 5, NULL);
 }
 
+static void sleep_btn_cb(lv_event_t *e)
+{
+    (void)e;
+    power_request_sleep();
+}
+
 static void build_info_tab(lv_obj_t *tab)
 {
     column_layout(tab);
     s_wifi_btn = make_btn(tab, LV_SYMBOL_WIFI " Connect Wi-Fi", wifi_btn_cb, NULL);
     lv_obj_set_width(s_wifi_btn, LV_PCT(100));
+    lv_obj_t *sleep_btn = make_btn(tab, LV_SYMBOL_POWER " Sleep (press BOOT to wake)",
+                                   sleep_btn_cb, NULL);
+    lv_obj_set_width(sleep_btn, LV_PCT(100));
     s_info_label = lv_label_create(tab);
     info_timer_cb(NULL);
     lv_timer_create(info_timer_cb, 1000, NULL);

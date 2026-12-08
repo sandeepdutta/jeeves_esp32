@@ -39,6 +39,8 @@ static const char *TAG = "display";
 static lv_display_t *s_disp;
 static lv_indev_t *s_indev;
 static int s_brightness;
+static esp_lcd_panel_handle_t s_panel;
+static esp_lcd_panel_io_handle_t s_touch_io;
 
 static esp_err_t backlight_init(void)
 {
@@ -75,6 +77,22 @@ void display_set_brightness(int percent)
 int display_get_brightness(void)
 {
     return s_brightness;
+}
+
+void display_sleep(void)
+{
+    ledc_stop(LEDC_LOW_SPEED_MODE, BL_LEDC_CHANNEL, 0);
+    s_brightness = 0;
+    if (s_panel) {
+        esp_lcd_panel_disp_on_off(s_panel, false);   /* DISPOFF */
+        esp_lcd_panel_disp_sleep(s_panel, true);     /* SLPIN */
+    }
+    if (s_touch_io) {
+        /* Any conversion command with PD1:PD0 = 00 leaves the XPT2046
+         * powered down between conversions with PENIRQ enabled. */
+        uint8_t buf[2];
+        esp_lcd_panel_io_rx_param(s_touch_io, 0xD0, buf, sizeof(buf));
+    }
 }
 
 lv_display_t *display_get(void)
@@ -145,6 +163,7 @@ esp_err_t display_init(void)
     ESP_RETURN_ON_ERROR(esp_lcd_panel_init(panel), TAG, "panel init");
     esp_lcd_panel_invert_color(panel, LCD_INVERT);
     ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(panel, true), TAG, "panel on");
+    s_panel = panel;
 
     /* Touch: XPT2046 on the same bus, its own CS, ~1 MHz */
     esp_lcd_panel_io_handle_t touch_io = NULL;
@@ -152,6 +171,7 @@ esp_err_t display_init(void)
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)BOARD_LCD_SPI_HOST,
                                                  &touch_io_cfg, &touch_io),
                         TAG, "touch io");
+    s_touch_io = touch_io;
 
     esp_lcd_touch_handle_t touch = NULL;
     const esp_lcd_touch_config_t touch_cfg = {

@@ -95,6 +95,18 @@ esp_err_t wifi_init(void)
     return ESP_OK;
 }
 
+void wifi_stop(void)
+{
+    if (!s_st.started || !s_st.configured) {
+        return;
+    }
+    xTimerStop(s_retry_timer, 0);
+    esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event);
+    esp_wifi_disconnect();
+    esp_wifi_stop();
+    s_st.connected = false;
+}
+
 void wifi_get_status(wifi_status_t *st)
 {
     if (s_st.connected) {

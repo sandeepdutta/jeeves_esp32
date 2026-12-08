@@ -64,6 +64,7 @@ On the first build the component manager downloads `esp_lcd_st7796`,
 | Default rotation | 0 (portrait) | Can also be changed at run time on the Screen tab |
 | Audio sample rate | 22050 Hz | The ESP32 DAC DMA clock can't go below about 19.6 kHz |
 | Speaker amplitude ceiling | 35 % | See the power note below |
+| Auto-sleep | 5 min | Deep sleep after this long without a touch. 0 = never. |
 
 ## Wi-Fi
 
@@ -114,6 +115,31 @@ So the firmware:
 The worst case (100 % backlight, 100 % volume, 100 Hz tone, full sweep, noise)
 is stable with these limits. With a LiPo connected or a stronger 5 V supply you
 can probably raise the ceiling.
+
+## Sleep
+
+The board has no software power-off. The lowest state is deep sleep.
+
+- **Go to sleep:** hold BOOT for 1.5 s, tap *Sleep* on the Info tab, or
+  leave the screen untouched for the auto-sleep time.
+- **Wake up:** press BOOT. Waking restarts the firmware; the Info tab
+  shows "woke from sleep".
+- **Switched off before sleeping:** Wi-Fi, the amp (GPIO4 held high), the
+  backlight (GPIO27 held low), the LCD controller (DISPOFF, SLPIN) and the
+  red LED.
+- **Green LED glows faintly in sleep:** GPIO16/17 (green/blue) are on the
+  ESP32's VDD_SDIO rail, which deep sleep always switches off, so the pins
+  can't be held high and the LED leaks current into the unpowered pad.
+  Software can't fix this. Removing the green LED or its resistor stops
+  the leak. The XPT2046 is put in power-down.
+- **No wake on touch:** the touch IRQ line (IO36) never read high with the
+  panel released, so it can't be used as a wake source. IO36 has no
+  internal pull-up and the board seems to lack an external one; a
+  10–100 kΩ resistor from IO36 to 3.3 V would probably fix it.
+- **Still drawing from the battery:** the voltage regulator's quiescent
+  current and the IO34 battery divider. Measure the sleep current with a
+  meter in series with the battery; a few mA means the regulator dominates.
+  For a true off, add a switch in the battery lead.
 
 ## Expansion wiring (planned)
 
@@ -178,5 +204,6 @@ main/
   battery.c/h    IO34 ADC reading
   ui.c/h         LVGL test UI
   wifi.c/h       Wi-Fi station: connect, retry, status
+  power.c/h      deep sleep: BOOT long-press, Sleep button, auto-sleep, wake
   main.c         start-up
 ```
