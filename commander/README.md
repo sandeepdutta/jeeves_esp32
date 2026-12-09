@@ -145,6 +145,26 @@ The board has no software power-off. The lowest state is deep sleep.
 
 Mic and joystick each get their own connectors, so their cables never share a
 plug. The microSD card isn't used, which frees its bus pins on the SPI header.
+With two buttons, the mic and the joystick, every free pin is used.
+
+### Pin summary
+
+| Part | Pins | Header | Wakes from sleep |
+|------|------|--------|------------------|
+| INMP441 mic | SCK IO18, WS IO19, SD IO23 | SPI | — |
+| Joystick axes | VRx IO35, VRy IO39 | 2-pin | — |
+| Joystick switch | IO32 | I2C | Can (RTC pin) |
+| Button 1 | IO25 | I2C | Can (RTC pin) |
+| Button 2 | IO21 | SPI | No |
+| BOOT (on board) | IO0 | — | Yes (used now) |
+
+Buttons and the joystick switch connect between the pin and GND; the firmware
+enables the internal pull-ups. Mic and joystick run on **3.3 V**.
+
+Deep sleep has two wake triggers: ext0 (one pin) and ext1 (several pins, but
+on the original ESP32 only "all low" or "any high", which doesn't suit
+active-low buttons). BOOT uses ext0, so one more wake button can be added on
+ext1: Button 1 or the joystick switch.
 
 ### Microphone (INMP441) → SPI header
 
@@ -177,10 +197,10 @@ The axes use ADC1 because ADC2 is unavailable while Wi-Fi is on.
 
 ### Buttons
 
-| Button       | Board | Header |
-|--------------|-------|--------|
-| Extra button | IO25 to GND | I2C (internal pull-up) |
-| Spare        | IO21  | SPI (free for one more button) |
+| Button   | Board        | Header | Notes |
+|----------|--------------|--------|-------|
+| Button 1 | IO25 to GND  | I2C    | Internal pull-up. Can wake from deep sleep. |
+| Button 2 | IO21 to GND  | SPI    | Internal pull-up. Can't wake the board, so give it an awake-only function. |
 
 ### Before wiring
 
