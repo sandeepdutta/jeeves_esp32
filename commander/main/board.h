@@ -48,7 +48,8 @@
  * Planned expansion wiring (see README "Expansion wiring"); SD card unused:
  *   INMP441 mic (I2S1), SPI header : SCK IO18, WS IO19, SD IO23
  *   Joystick, 2-pin header        : VRx IO35, VRy IO39 (ADC1, stick on 3.3 V)
- *   Joystick + buttons, I2C header: SW IO32, extra button IO25 (pull-ups)
- *   Spare, SPI header             : IO21
+ *   Joystick + buttons, I2C header: SW IO32, button 1 IO25 (pull-ups, RTC:
+ *                                   can wake from deep sleep)
+ *   Button 2, SPI header          : IO21 (pull-up, cannot wake)
  * I2S0 is used by the DAC audio path.
  */
