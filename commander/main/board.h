@@ -43,6 +43,11 @@
 #define BOARD_MIC_WS            GPIO_NUM_19
 #define BOARD_MIC_SD            GPIO_NUM_23
 
+/* ---- Joystick: potentiometers on 3.3 V, switch to GND ------------------ */
+#define BOARD_JOY_X             GPIO_NUM_35     /* ADC1_CH7, input only, 2-pin header */
+#define BOARD_JOY_Y             GPIO_NUM_39     /* ADC1_CH3, input only, 2-pin header */
+#define BOARD_JOY_SW            GPIO_NUM_32     /* LOW = pressed, I2C header, RTC */
+
 /* ---- microSD (SPI3/VSPI), shared with the 4-pin SPI header -------------- */
 #define BOARD_SD_CS             GPIO_NUM_5
 #define BOARD_SD_MOSI           GPIO_NUM_23
