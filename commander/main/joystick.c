@@ -23,11 +23,12 @@ static const char *TAG = "joy";
 #define DEBOUNCE_POLLS   3
 #define LOG_EVERY_MS     1000
 
-/* Axis orientation. The stick is mounted rotated: the pot on IO35 moves
- * with up/down and the one on IO39 with left/right. */
+/* Axis orientation, relative to the 90-degree landscape screen. The stick
+ * is mounted rotated (IO35 pot = up/down, IO39 pot = left/right) and
+ * reversed, so both axes are also inverted. */
 #define SWAP_XY          true
-#define INVERT_X         false
-#define INVERT_Y         false
+#define INVERT_X         true
+#define INVERT_Y         true
 
 static joy_state_t s_st;
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;

@@ -55,7 +55,7 @@ menu "Commander"
 
     choice COMMANDER_ROTATION
         prompt "Default screen rotation"
-        default COMMANDER_ROTATION_0
+        default COMMANDER_ROTATION_90
         config COMMANDER_ROTATION_0
             bool "0 (portrait 320x480)"
         config COMMANDER_ROTATION_90
