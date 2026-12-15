@@ -141,7 +141,7 @@ The board has no software power-off. The lowest state is deep sleep.
   meter in series with the battery; a few mA means the regulator dominates.
   For a true off, add a switch in the battery lead.
 
-## Expansion wiring (planned)
+## Expansion wiring
 
 Mic and joystick each get their own connectors, so their cables never share a
 plug. The microSD card isn't used, which frees its bus pins on the SPI header.
@@ -213,6 +213,21 @@ stays off IO36/IO39: on the ESP32 those pins glitch low whenever the ADC runs.
 | +5V      | **3.3 V** | I2C. Power the stick from 3.3 V, **never 5 V** |
 | GND      | GND    | I2C |
 
+**Status: working.** The Joy tab shows a dot that follows the stick (red
+while pressed), raw and centred readings, the 8-way direction and a
+Re-centre button. The serial log prints a line on every direction or button
+change and once a second.
+
+- The stick is mounted rotated: the pot on IO35 moves with **up/down** and
+  the one on IO39 with **left/right**. `SWAP_XY` in `joystick.c` handles
+  it; `INVERT_X` / `INVERT_Y` are there if a direction comes out reversed.
+- The centre is captured at boot, so leave the stick alone while it starts.
+  Measured centre: IO35 ≈ 1736, IO39 ≈ 1857 raw; both axes reach 0–4095.
+- 10 % dead zone; a direction is reported past 50 % deflection. The usable
+  range per side starts at a guess and widens to what the stick reaches.
+- The switch is debounced (3 polls at 50 Hz).
+- ADC1 is shared with the battery reading through `adc1.c`, behind a mutex.
+
 The "+5V" pin is only a label. A potentiometer joystick outputs a fraction of
 its supply, so on 3.3 V the axes span 0–3.3 V and rest near 1.65 V. Powered
 from 5 V, the axis outputs would exceed the ESP32's 3.6 V absolute maximum.
@@ -249,5 +264,7 @@ main/
   wifi.c/h       Wi-Fi station: connect, retry, status
   power.c/h      deep sleep: BOOT long-press, Sleep button, auto-sleep, wake
   mic.c/h        INMP441 on I2S1: levels, slot detection, 3 s record
+  adc1.c/h       shared ADC1 (battery, joystick), calibrated, mutex
+  joystick.c/h   joystick axes and switch: centre, dead zone, 8-way direction
   main.c         start-up
 ```

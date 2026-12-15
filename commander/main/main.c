@@ -8,6 +8,7 @@
 #include "display.h"
 #include "power.h"
 #include "mic.h"
+#include "joystick.h"
 #include "touch_cal.h"
 #include "ui.h"
 #include "wifi.h"
@@ -76,6 +77,9 @@ void app_main(void)
     ESP_ERROR_CHECK(audio_init());
     if (mic_init() != ESP_OK) {
         ESP_LOGE(TAG, "mic init failed");
+    }
+    if (joystick_init() != ESP_OK) {      /* captures centre: leave the stick alone */
+        ESP_LOGE(TAG, "joystick init failed");
     }
     ESP_ERROR_CHECK(display_init());
 

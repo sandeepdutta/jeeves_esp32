@@ -10,6 +10,7 @@
 #include "wifi.h"
 #include "power.h"
 #include "mic.h"
+#include "joystick.h"
 
 #include "esp_chip_info.h"
 #include "esp_flash.h"
@@ -467,6 +468,77 @@ static void build_mic_tab(lv_obj_t *tab)
     lv_timer_create(mic_timer_cb, 50, NULL);
 }
 
+/* =============================== Joy tab ================================== */
+
+#define JOY_PAD  220
+#define JOY_DOT  24
+
+static lv_obj_t *s_joy_dot, *s_joy_label;
+
+static void joy_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    joy_state_t j;
+    joystick_get(&j);
+    const int half = (JOY_PAD - JOY_DOT) / 2;
+    lv_obj_align(s_joy_dot, LV_ALIGN_CENTER, j.x * half / 100, -j.y * half / 100);
+    lv_obj_set_style_bg_color(s_joy_dot,
+        lv_palette_main(j.pressed ? LV_PALETTE_RED : LV_PALETTE_BLUE), 0);
+    lv_label_set_text_fmt(s_joy_label,
+        "Raw     IO35 %4d  IO39 %4d\n"
+        "Centre  IO35 %4d  IO39 %4d\n"
+        "Pos     x %4d   y %4d  (%%)\n"
+        "Direction: %s\n"
+        "Button: %s",
+        j.raw_x, j.raw_y, j.center_x, j.center_y, j.x, j.y,
+        joystick_dir_name(j.dir), j.pressed ? "PRESSED" : "released");
+}
+
+static void joy_recenter_cb(lv_event_t *e)
+{
+    (void)e;
+    joystick_recenter();
+}
+
+static void build_joy_tab(lv_obj_t *tab)
+{
+    column_layout(tab);
+    lv_obj_set_flex_align(tab, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    lv_obj_t *pad = lv_obj_create(tab);
+    lv_obj_set_size(pad, JOY_PAD, JOY_PAD);
+    lv_obj_set_scrollable(pad, false);
+    lv_obj_set_style_pad_all(pad, 0, 0);
+    lv_obj_set_style_radius(pad, JOY_PAD / 2, 0);
+    /* crosshair */
+    lv_obj_t *hl = lv_obj_create(pad);
+    lv_obj_remove_style_all(hl);
+    lv_obj_set_size(hl, JOY_PAD, 1);
+    lv_obj_set_style_bg_opa(hl, LV_OPA_50, 0);
+    lv_obj_set_style_bg_color(hl, lv_palette_main(LV_PALETTE_GREY), 0);
+    lv_obj_center(hl);
+    lv_obj_t *vl = lv_obj_create(pad);
+    lv_obj_remove_style_all(vl);
+    lv_obj_set_size(vl, 1, JOY_PAD);
+    lv_obj_set_style_bg_opa(vl, LV_OPA_50, 0);
+    lv_obj_set_style_bg_color(vl, lv_palette_main(LV_PALETTE_GREY), 0);
+    lv_obj_center(vl);
+
+    s_joy_dot = lv_obj_create(pad);
+    lv_obj_remove_style_all(s_joy_dot);
+    lv_obj_set_size(s_joy_dot, JOY_DOT, JOY_DOT);
+    lv_obj_set_style_radius(s_joy_dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(s_joy_dot, LV_OPA_COVER, 0);
+    lv_obj_center(s_joy_dot);
+
+    s_joy_label = lv_label_create(tab);
+    lv_obj_t *btn = make_btn(tab, LV_SYMBOL_REFRESH " Re-centre (hands off)", joy_recenter_cb, NULL);
+    lv_obj_set_width(btn, LV_PCT(100));
+
+    joy_timer_cb(NULL);
+    lv_timer_create(joy_timer_cb, 30, NULL);
+}
+
 /* =============================== Info tab ================================ */
 
 static lv_obj_t *s_info_label;
@@ -601,5 +673,6 @@ void ui_create(void)
     build_touch_tab(lv_tabview_add_tab(tv, "Touch"));
     build_sound_tab(lv_tabview_add_tab(tv, "Sound"));
     build_mic_tab(lv_tabview_add_tab(tv, "Mic"));
+    build_joy_tab(lv_tabview_add_tab(tv, "Joy"));
     build_info_tab(lv_tabview_add_tab(tv, "Info"));
 }
