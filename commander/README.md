@@ -183,13 +183,22 @@ has Record 3 s / Play. The serial log prints the levels every second.
 - I2S1, 16 kHz, 32-bit stereo slots; the firmware uses whichever slot
   carries a signal. With this wiring the mic answers on the **second
   (right) slot**: the original ESP32 swaps the slot order.
-- Recordings are decimated to 8 kHz, 16-bit (3 s = 48 kB, allocated on the
-  first take) and played back peak-normalised through the speaker path.
+- Recordings: optional 120 Hz high-pass (switch on the Mic tab, default
+  on), 4th-order 3.4 kHz low-pass, then decimated to 8 kHz, 16-bit
+  (3 s = 48 kB, allocated on the first take). Full scale maps to full
+  scale, so a take only clips if the mic does.
+- Playback is peak-normalised, then compressed (-20 dB threshold, 3:1,
+  120 ms release) so speech uses more of the DAC. Even so, with the 35 %
+  ceiling speech averages only ~3 DAC steps (about 5-bit resolution):
+  expect a gritty, small sound. TPDF dither was tried and removed, it
+  added an obvious hiss. Clean audio would need an I2S amp (e.g. MAX98357A).
 - The low byte of each 32-bit word reads `FF`: the INMP441 tri-states SD
   after its 24 data bits and the line floats high. The firmware drops those
   bits. A 100 kΩ pull-down on SD (datasheet) would tidy it.
-- Quiet-room floor measured at about −45 to −55 dBFS RMS. That is well above
-  the INMP441's spec (about −87 dBFS), so there is noise to track down.
+- Noise floor, quiet room with the air conditioner running: about −50 dBFS
+  RMS unfiltered (swinging −40 to −66) and a steady −72 dBFS through the
+  120 Hz high-pass. The excess was air-conditioner rumble below 120 Hz;
+  −72 dBFS is about 48 dB SPL of room noise (spec self-noise: −87 dBFS).
 
 The speaker's DAC stream uses I2S0, so the mic goes on **I2S1**. Mic data
 stays off IO36/IO39: on the ESP32 those pins glitch low whenever the ADC runs.
