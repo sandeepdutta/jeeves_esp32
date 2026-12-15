@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 
@@ -22,6 +23,10 @@ void audio_play_melody(void);
 void audio_play_noise(uint32_t duration_ms);
 void audio_play_click(void);
 void audio_stop(void);
+
+/* Play 16-bit mono PCM at rate Hz, normalised to the current volume.
+ * buf must stay valid until playback ends. */
+void audio_play_pcm16(const int16_t *buf, size_t len, uint32_t rate);
 
 /* True while sound is being produced. */
 bool audio_is_playing(void);

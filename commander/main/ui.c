@@ -9,6 +9,7 @@
 #include "touch_cal.h"
 #include "wifi.h"
 #include "power.h"
+#include "mic.h"
 
 #include "esp_chip_info.h"
 #include "esp_flash.h"
@@ -346,6 +347,103 @@ static void build_sound_tab(lv_obj_t *tab)
     }
 }
 
+/* ================================ Mic tab ================================= */
+
+#define MIC_DB_MIN  -90
+#define MIC_DB_MAX  0
+
+static lv_obj_t *s_mic_rms[2], *s_mic_pk[2];
+static lv_obj_t *s_mic_label;
+static lv_obj_t *s_mic_rec_btn, *s_mic_play_btn;
+static float s_mic_hold[2] = { MIC_DB_MIN, MIC_DB_MIN };
+
+static void mic_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    mic_status_t m;
+    mic_get_status(&m);
+    for (int c = 0; c < 2; c++) {
+        /* peak hold with ~20 dB/s fall */
+        s_mic_hold[c] -= 1.0f;
+        if (m.peak_db[c] > s_mic_hold[c]) {
+            s_mic_hold[c] = m.peak_db[c];
+        }
+        lv_bar_set_value(s_mic_rms[c], (int)m.rms_db[c], LV_ANIM_OFF);
+        lv_bar_set_value(s_mic_pk[c], (int)s_mic_hold[c], LV_ANIM_OFF);
+    }
+    const char *state;
+    if (m.recording) {
+        state = "Recording...";
+    } else if (audio_is_playing()) {
+        state = "Playing back";
+    } else if (m.have_rec) {
+        state = "Take ready";
+    } else {
+        state = "Idle";
+    }
+    lv_label_set_text_fmt(s_mic_label,
+        "%s\n"
+        "Left  rms %4d  peak %4d dBFS\n"
+        "Right rms %4d  peak %4d dBFS\n"
+        "Raw %08lX  %08lX\n"
+        "%s  (%d.%d s)",
+        !m.ok ? "No signal: check wiring and 3.3 V" :
+            (m.channel ? "Mic found on RIGHT slot (L/R high)" : "Mic found on LEFT slot (L/R to GND)"),
+        (int)m.rms_db[0], (int)m.peak_db[0], (int)m.rms_db[1], (int)m.peak_db[1],
+        (unsigned long)m.raw[0], (unsigned long)m.raw[1],
+        state, m.rec_ms / 1000, m.rec_ms % 1000 / 100);
+    lv_obj_set_state(s_mic_rec_btn, LV_STATE_DISABLED, !m.ok || m.recording);
+    lv_obj_set_state(s_mic_play_btn, LV_STATE_DISABLED, !m.have_rec);
+}
+
+static void mic_rec_cb(lv_event_t *e)
+{
+    (void)e;
+    mic_record(MIC_REC_MAX_MS);
+}
+
+static void mic_play_cb(lv_event_t *e)
+{
+    (void)e;
+    mic_play();
+}
+
+static void build_mic_tab(lv_obj_t *tab)
+{
+    column_layout(tab);
+    static const char *NAMES[2] = { "Left slot", "Right slot" };
+    for (int c = 0; c < 2; c++) {
+        lv_obj_t *l = lv_label_create(tab);
+        lv_label_set_text(l, NAMES[c]);
+        /* RMS bar with a thin peak-hold bar under it */
+        s_mic_rms[c] = lv_bar_create(tab);
+        lv_obj_set_size(s_mic_rms[c], LV_PCT(100), 22);
+        lv_bar_set_range(s_mic_rms[c], MIC_DB_MIN, MIC_DB_MAX);
+        lv_bar_set_value(s_mic_rms[c], MIC_DB_MIN, LV_ANIM_OFF);
+        lv_obj_set_style_bg_color(s_mic_rms[c], lv_palette_main(LV_PALETTE_GREEN), LV_PART_INDICATOR);
+        s_mic_pk[c] = lv_bar_create(tab);
+        lv_obj_set_size(s_mic_pk[c], LV_PCT(100), 6);
+        lv_bar_set_range(s_mic_pk[c], MIC_DB_MIN, MIC_DB_MAX);
+        lv_bar_set_value(s_mic_pk[c], MIC_DB_MIN, LV_ANIM_OFF);
+        lv_obj_set_style_bg_color(s_mic_pk[c], lv_palette_main(LV_PALETTE_ORANGE), LV_PART_INDICATOR);
+    }
+    s_mic_label = lv_label_create(tab);
+
+    lv_obj_t *row = lv_obj_create(tab);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row, 10, 0);
+    s_mic_rec_btn = make_btn(row, LV_SYMBOL_AUDIO " Record 3 s", mic_rec_cb, NULL);
+    lv_obj_set_size(s_mic_rec_btn, LV_PCT(48), 48);
+    lv_obj_set_style_bg_color(s_mic_rec_btn, lv_palette_main(LV_PALETTE_RED), 0);
+    s_mic_play_btn = make_btn(row, LV_SYMBOL_PLAY " Play", mic_play_cb, NULL);
+    lv_obj_set_size(s_mic_play_btn, LV_PCT(48), 48);
+
+    mic_timer_cb(NULL);
+    lv_timer_create(mic_timer_cb, 50, NULL);
+}
+
 /* =============================== Info tab ================================ */
 
 static lv_obj_t *s_info_label;
@@ -479,5 +577,6 @@ void ui_create(void)
     build_screen_tab(lv_tabview_add_tab(tv, "Screen"));
     build_touch_tab(lv_tabview_add_tab(tv, "Touch"));
     build_sound_tab(lv_tabview_add_tab(tv, "Sound"));
+    build_mic_tab(lv_tabview_add_tab(tv, "Mic"));
     build_info_tab(lv_tabview_add_tab(tv, "Info"));
 }

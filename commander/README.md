@@ -177,6 +177,20 @@ ext1: Button 1 or the joystick switch.
 | VDD     | 3.3 V | The SPI header has no power pins. Use the serial header if it carries 3.3 V, otherwise splice from the I2C header |
 | GND     | GND   | |
 
+**Status: working.** The Mic tab shows level bars for both I2S slots and
+has Record 3 s / Play. The serial log prints the levels every second.
+
+- I2S1, 16 kHz, 32-bit stereo slots; the firmware uses whichever slot
+  carries a signal. With this wiring the mic answers on the **second
+  (right) slot**: the original ESP32 swaps the slot order.
+- Recordings are decimated to 8 kHz, 16-bit (3 s = 48 kB, allocated on the
+  first take) and played back peak-normalised through the speaker path.
+- The low byte of each 32-bit word reads `FF`: the INMP441 tri-states SD
+  after its 24 data bits and the line floats high. The firmware drops those
+  bits. A 100 kΩ pull-down on SD (datasheet) would tidy it.
+- Quiet-room floor measured at about −45 to −55 dBFS RMS. That is well above
+  the INMP441's spec (about −87 dBFS), so there is noise to track down.
+
 The speaker's DAC stream uses I2S0, so the mic goes on **I2S1**. Mic data
 stays off IO36/IO39: on the ESP32 those pins glitch low whenever the ADC runs.
 
@@ -225,5 +239,6 @@ main/
   ui.c/h         LVGL test UI
   wifi.c/h       Wi-Fi station: connect, retry, status
   power.c/h      deep sleep: BOOT long-press, Sleep button, auto-sleep, wake
+  mic.c/h        INMP441 on I2S1: levels, slot detection, 3 s record
   main.c         start-up
 ```

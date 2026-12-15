@@ -38,6 +38,11 @@
 #define BOARD_BAT_ADC           GPIO_NUM_34     /* ADC1_CH6, input only */
 #define BOARD_BOOT_BTN          GPIO_NUM_0      /* BOOT button, LOW = pressed */
 
+/* ---- INMP441 microphone, I2S1 (SPI header; SD card unused) ------------ */
+#define BOARD_MIC_SCK           GPIO_NUM_18
+#define BOARD_MIC_WS            GPIO_NUM_19
+#define BOARD_MIC_SD            GPIO_NUM_23
+
 /* ---- microSD (SPI3/VSPI), shared with the 4-pin SPI header -------------- */
 #define BOARD_SD_CS             GPIO_NUM_5
 #define BOARD_SD_MOSI           GPIO_NUM_23
