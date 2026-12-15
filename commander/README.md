@@ -61,7 +61,7 @@ On the first build the component manager downloads `esp_lcd_st7796`,
 |--------|---------|-------|
 | LCD SPI clock | 40 MHz | IO_MUX pins, so up to 80 MHz. Lower it if pixels look corrupted. |
 | Mirror X / Y, invert | X on | Change these if the image is mirrored or the colours are inverted |
-| Default rotation | 0 (portrait) | Can also be changed at run time on the Screen tab |
+| Default rotation | 90 (landscape, 480x320) | Can also be changed at run time on the Screen tab |
 | Audio sample rate | 22050 Hz | The ESP32 DAC DMA clock can't go below about 19.6 kHz |
 | Speaker amplitude ceiling | 35 % | See the power note below |
 | Auto-sleep | 5 min | Deep sleep after this long without a touch. 0 = never. |
@@ -218,9 +218,10 @@ while pressed), raw and centred readings, the 8-way direction and a
 Re-centre button. The serial log prints a line on every direction or button
 change and once a second.
 
-- The stick is mounted rotated: the pot on IO35 moves with **up/down** and
-  the one on IO39 with **left/right**. `SWAP_XY` in `joystick.c` handles
-  it; `INVERT_X` / `INVERT_Y` are there if a direction comes out reversed.
+- The stick is mounted rotated and reversed: relative to the landscape
+  screen, the pot on IO35 moves with **up/down** and the one on IO39 with
+  **left/right**, both backwards. `SWAP_XY`, `INVERT_X` and `INVERT_Y` in
+  `joystick.c` are all set to match.
 - The centre is captured at boot, so leave the stick alone while it starts.
   Measured centre: IO35 ≈ 1736, IO39 ≈ 1857 raw; both axes reach 0–4095.
 - 10 % dead zone; a direction is reported past 50 % deflection. The usable
