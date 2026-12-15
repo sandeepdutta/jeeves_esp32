@@ -362,14 +362,17 @@ static void mic_timer_cb(lv_timer_t *t)
     (void)t;
     mic_status_t m;
     mic_get_status(&m);
-    for (int c = 0; c < 2; c++) {
+    const int ch = m.channel < 0 ? 0 : m.channel;
+    const float rms[2] = { m.rms_db[ch], m.rms_hp_db[ch] };
+    const float pk[2] = { m.peak_db[ch], m.peak_hp_db[ch] };
+    for (int b = 0; b < 2; b++) {
         /* peak hold with ~20 dB/s fall */
-        s_mic_hold[c] -= 1.0f;
-        if (m.peak_db[c] > s_mic_hold[c]) {
-            s_mic_hold[c] = m.peak_db[c];
+        s_mic_hold[b] -= 1.0f;
+        if (pk[b] > s_mic_hold[b]) {
+            s_mic_hold[b] = pk[b];
         }
-        lv_bar_set_value(s_mic_rms[c], (int)m.rms_db[c], LV_ANIM_OFF);
-        lv_bar_set_value(s_mic_pk[c], (int)s_mic_hold[c], LV_ANIM_OFF);
+        lv_bar_set_value(s_mic_rms[b], (int)rms[b], LV_ANIM_OFF);
+        lv_bar_set_value(s_mic_pk[b], (int)s_mic_hold[b], LV_ANIM_OFF);
     }
     const char *state;
     if (m.recording) {
@@ -383,14 +386,16 @@ static void mic_timer_cb(lv_timer_t *t)
     }
     lv_label_set_text_fmt(s_mic_label,
         "%s\n"
-        "Left  rms %4d  peak %4d dBFS\n"
-        "Right rms %4d  peak %4d dBFS\n"
-        "Raw %08lX  %08lX\n"
+        "            rms     peak  (dBFS)\n"
+        "Unfiltered  %4d    %4d\n"
+        "HPF %d Hz  %4d    %4d\n"
+        "Rumble removed: %d dB\n"
         "%s  (%d.%d s)",
         !m.ok ? "No signal: check wiring and 3.3 V" :
-            (m.channel ? "Mic found on RIGHT slot (L/R high)" : "Mic found on LEFT slot (L/R to GND)"),
-        (int)m.rms_db[0], (int)m.peak_db[0], (int)m.rms_db[1], (int)m.peak_db[1],
-        (unsigned long)m.raw[0], (unsigned long)m.raw[1],
+            (m.channel ? "Mic on second (right) slot" : "Mic on first (left) slot"),
+        (int)rms[0], (int)pk[0],
+        MIC_HPF_HZ, (int)rms[1], (int)pk[1],
+        (int)(rms[0] - rms[1]),
         state, m.rec_ms / 1000, m.rec_ms % 1000 / 100);
     lv_obj_set_state(s_mic_rec_btn, LV_STATE_DISABLED, !m.ok || m.recording);
     lv_obj_set_state(s_mic_play_btn, LV_STATE_DISABLED, !m.have_rec);
@@ -408,10 +413,16 @@ static void mic_play_cb(lv_event_t *e)
     mic_play();
 }
 
+static void mic_hpf_cb(lv_event_t *e)
+{
+    lv_obj_t *sw = lv_event_get_target(e);
+    mic_set_hpf(lv_obj_has_state(sw, LV_STATE_CHECKED));
+}
+
 static void build_mic_tab(lv_obj_t *tab)
 {
     column_layout(tab);
-    static const char *NAMES[2] = { "Left slot", "Right slot" };
+    static const char *NAMES[2] = { "Unfiltered", "High-pass 120 Hz" };
     for (int c = 0; c < 2; c++) {
         lv_obj_t *l = lv_label_create(tab);
         lv_label_set_text(l, NAMES[c]);
@@ -428,6 +439,18 @@ static void build_mic_tab(lv_obj_t *tab)
         lv_obj_set_style_bg_color(s_mic_pk[c], lv_palette_main(LV_PALETTE_ORANGE), LV_PART_INDICATOR);
     }
     s_mic_label = lv_label_create(tab);
+
+    lv_obj_t *hrow = lv_obj_create(tab);
+    lv_obj_remove_style_all(hrow);
+    lv_obj_set_size(hrow, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(hrow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(hrow, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(hrow, 10, 0);
+    lv_obj_t *hsw = lv_switch_create(hrow);
+    lv_obj_set_state(hsw, LV_STATE_CHECKED, mic_get_hpf());
+    lv_obj_add_event_cb(hsw, mic_hpf_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_t *hl = lv_label_create(hrow);
+    lv_label_set_text(hl, "Rumble filter on recordings");
 
     lv_obj_t *row = lv_obj_create(tab);
     lv_obj_remove_style_all(row);

@@ -133,10 +133,30 @@ static bool render(float f0, float f1, uint32_t ms, bool noise)
     return true;
 }
 
-/* Resample (linear) 16-bit PCM to the DAC rate, peak-normalised to the
- * volume-scaled amplitude, through the same high-pass as render(). */
+/*
+ * Resample (linear) 16-bit PCM to the DAC rate and play it.
+ *
+ * With the amplitude ceiling the DAC has only ~+-30 steps at the peak, and
+ * speech sits ~20 dB under its peaks, i.e. 2-4 steps: audible as gritty
+ * "saturation". So:
+ *  - peak-normalise, then compress (instant attack, 120 ms release,
+ *    threshold -20 dB, 3:1) with make-up gain so the loudest part still
+ *    lands at the ceiling but quiet parts use many more DAC steps;
+ *
+ * No dither: with speech at only ~3 DAC steps rms, +-1 step of TPDF
+ * dither was an obvious hiss, worse than the grit it removed.
+ */
+#define COMP_THRESH     0.1f            /* -20 dBFS (of the take's peak) */
+#define COMP_RATIO      3.0f
+#define COMP_RELEASE_MS 120.0f
+
 static bool render_pcm(const int16_t *pcm, size_t len, uint32_t rate)
 {
+    const float rel = expf(-1.0f / (COMP_RELEASE_MS / 1000.0f * SAMPLE_RATE));
+    const float exponent = 1.0f / COMP_RATIO - 1.0f;
+    const float makeup = 1.0f / powf(COMP_THRESH, 1.0f - 1.0f / COMP_RATIO);
+    float env = 0;
+    double sumsq = 0;
     int peak = 1;
     for (size_t i = 0; i < len; i++) {
         int a = abs(pcm[i]);
@@ -154,27 +174,37 @@ static bool render_pcm(const int16_t *pcm, size_t len, uint32_t rate)
             return false;
         }
         const float amp = 127.0f * CONFIG_COMMANDER_AUDIO_MAX_AMPLITUDE / 100.0f * s_volume / 100.0f;
-        const float gain = amp / peak;
         size_t n = 0;
         for (; n < CHUNK && i < total; n++, i++) {
             float pos = i * step;
             size_t k = (size_t)pos;
             float frac = pos - k;
-            float v = pcm[k] + (pcm[k + 1] - pcm[k]) * frac;
-            float env = 1.0f;
+            float v = (pcm[k] + (pcm[k + 1] - pcm[k]) * frac) / peak;   /* -1..1 */
+
+            /* peak-following compressor; output never exceeds 1 */
+            float a = fabsf(v);
+            env = a > env ? a : env * rel;
+            float g = env > COMP_THRESH ? powf(env / COMP_THRESH, exponent) : 1.0f;
+            v *= g * makeup;
+
+            float fenv = 1.0f;
             if (i < fade) {
-                env = (float)i / fade;
+                fenv = (float)i / fade;
             } else if (total - i < fade) {
-                env = (float)(total - i) / fade;
+                fenv = (float)(total - i) / fade;
             }
-            const float x = v * gain * env;
+            const float x = v * amp * fenv;
             s_hpf_y = HPF_A * (s_hpf_y + x - s_hpf_x);
             s_hpf_x = x;
+            sumsq += (double)s_hpf_y * s_hpf_y;
             int s = DAC_MID + (int)lroundf(s_hpf_y);
             s_buf[n] = (uint8_t)(s < 0 ? 0 : (s > 255 ? 255 : s));
         }
         write_samples(s_buf, n);
     }
+    ESP_LOGI(TAG, "pcm playback: ceiling +-%.0f DAC steps, speech rms %.1f steps",
+             127.0f * CONFIG_COMMANDER_AUDIO_MAX_AMPLITUDE / 100.0f * s_volume / 100.0f,
+             total ? sqrt(sumsq / total) : 0.0);
     return true;
 }
 
