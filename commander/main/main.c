@@ -7,6 +7,7 @@
 #include "board.h"
 #include "display.h"
 #include "power.h"
+#include "mic.h"
 #include "touch_cal.h"
 #include "ui.h"
 #include "wifi.h"
@@ -73,6 +74,9 @@ void app_main(void)
     gpio_basics_init();
     ESP_ERROR_CHECK(battery_init());
     ESP_ERROR_CHECK(audio_init());
+    if (mic_init() != ESP_OK) {
+        ESP_LOGE(TAG, "mic init failed");
+    }
     ESP_ERROR_CHECK(display_init());
 
     bool have_cal = touch_cal_load();

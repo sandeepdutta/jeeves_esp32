@@ -1,4 +1,5 @@
 #include <math.h>
+#include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
 
@@ -32,11 +33,14 @@ typedef enum {
     CMD_MELODY,
     CMD_NOISE,
     CMD_CLICK,
+    CMD_PCM,
 } audio_cmd_type_t;
 
 typedef struct {
     audio_cmd_type_t type;
     uint32_t f0, f1, ms;
+    const int16_t *pcm;
+    size_t len;
 } audio_cmd_t;
 
 static dac_continuous_handle_t s_dac;
@@ -129,6 +133,51 @@ static bool render(float f0, float f1, uint32_t ms, bool noise)
     return true;
 }
 
+/* Resample (linear) 16-bit PCM to the DAC rate, peak-normalised to the
+ * volume-scaled amplitude, through the same high-pass as render(). */
+static bool render_pcm(const int16_t *pcm, size_t len, uint32_t rate)
+{
+    int peak = 1;
+    for (size_t i = 0; i < len; i++) {
+        int a = abs(pcm[i]);
+        if (a > peak) {
+            peak = a;
+        }
+    }
+    const float step = (float)rate / SAMPLE_RATE;
+    const uint32_t total = (uint32_t)((len - 1) / step);
+    const uint32_t fade = SAMPLE_RATE * FADE_MS / 1000;
+    uint32_t i = 0;
+
+    while (i < total) {
+        if (interrupted()) {
+            return false;
+        }
+        const float amp = 127.0f * CONFIG_COMMANDER_AUDIO_MAX_AMPLITUDE / 100.0f * s_volume / 100.0f;
+        const float gain = amp / peak;
+        size_t n = 0;
+        for (; n < CHUNK && i < total; n++, i++) {
+            float pos = i * step;
+            size_t k = (size_t)pos;
+            float frac = pos - k;
+            float v = pcm[k] + (pcm[k + 1] - pcm[k]) * frac;
+            float env = 1.0f;
+            if (i < fade) {
+                env = (float)i / fade;
+            } else if (total - i < fade) {
+                env = (float)(total - i) / fade;
+            }
+            const float x = v * gain * env;
+            s_hpf_y = HPF_A * (s_hpf_y + x - s_hpf_x);
+            s_hpf_x = x;
+            int s = DAC_MID + (int)lroundf(s_hpf_y);
+            s_buf[n] = (uint8_t)(s < 0 ? 0 : (s > 255 ? 255 : s));
+        }
+        write_samples(s_buf, n);
+    }
+    return true;
+}
+
 static bool rest(uint32_t ms)
 {
     return render(0, 0, ms, false);     /* f=0 -> flat mid-scale */
@@ -199,6 +248,9 @@ static void audio_task(void *arg)
             break;
         case CMD_CLICK:
             render(2000, 2000, 12, false);
+            break;
+        case CMD_PCM:
+            render_pcm(cmd.pcm, cmd.len, cmd.f0);
             break;
         default:
             break;
@@ -278,3 +330,13 @@ void audio_play_melody(void) { send(CMD_MELODY, 0, 0, 0); }
 void audio_play_noise(uint32_t duration_ms) { send(CMD_NOISE, 0, 0, duration_ms); }
 void audio_play_click(void) { send(CMD_CLICK, 0, 0, 0); }
 void audio_stop(void) { send(CMD_STOP, 0, 0, 0); }
+
+void audio_play_pcm16(const int16_t *buf, size_t len, uint32_t rate)
+{
+    if (!s_queue || !buf || len < 2) {
+        return;
+    }
+    audio_cmd_t cmd = { .type = CMD_PCM, .f0 = rate, .pcm = buf, .len = len };
+    xQueueReset(s_queue);
+    xQueueSend(s_queue, &cmd, 0);
+}

@@ -1,0 +1,188 @@
+#include "mic.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "audio.h"
+#include "board.h"
+
+#include "driver/i2s_std.h"
+#include "esp_check.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+static const char *TAG = "mic";
+
+#define FRAMES      512                 /* stereo frames per read, 32 ms */
+#define FULL_SCALE  8388608.0f          /* 2^23: INMP441 is 24-bit */
+#define DB_FLOOR    -120.0f
+#define LOG_EVERY_MS 1000
+
+static i2s_chan_handle_t s_rx;
+static int32_t s_frames[FRAMES * 2];
+static mic_status_t s_st;
+static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
+
+static int16_t *s_rec;                  /* MIC_REC_RATE, 16-bit */
+static volatile size_t s_rec_len, s_rec_target;
+static volatile bool s_recording;
+
+static float to_db(float v)
+{
+    if (v <= 0) {
+        return DB_FLOOR;
+    }
+    float db = 20.0f * log10f(v / FULL_SCALE);
+    return db < DB_FLOOR ? DB_FLOOR : db;
+}
+
+static void mic_task(void *arg)
+{
+    (void)arg;
+    float dc[2] = { 0, 0 };
+    int64_t last_log = 0;
+    int32_t decim_acc = 0;
+    int decim_n = 0;
+
+    while (true) {
+        size_t got = 0;
+        if (i2s_channel_read(s_rx, s_frames, sizeof(s_frames), &got, pdMS_TO_TICKS(200)) != ESP_OK) {
+            continue;
+        }
+        const size_t n = got / (2 * sizeof(int32_t));
+        if (n == 0) {
+            continue;
+        }
+
+        float sumsq[2] = { 0, 0 };
+        float peak[2] = { 0, 0 };
+        for (size_t i = 0; i < n; i++) {
+            for (int c = 0; c < 2; c++) {
+                float v = (float)(s_frames[2 * i + c] >> 8);   /* 24-bit, MSB-aligned */
+                dc[c] += (v - dc[c]) * 0.001f;                 /* remove DC offset */
+                v -= dc[c];
+                sumsq[c] += v * v;
+                if (fabsf(v) > peak[c]) {
+                    peak[c] = fabsf(v);
+                }
+            }
+        }
+
+        mic_status_t st;
+        portENTER_CRITICAL(&s_lock);
+        st = s_st;
+        portEXIT_CRITICAL(&s_lock);
+
+        for (int c = 0; c < 2; c++) {
+            st.rms_db[c] = to_db(sqrtf(sumsq[c] / n));
+            st.peak_db[c] = to_db(peak[c]);
+            st.raw[c] = s_frames[2 * (n - 1) + c];
+        }
+        /* A slot with no mic reads constant 0 (or -1): its RMS is ~0. */
+        int best = st.rms_db[1] > st.rms_db[0] ? 1 : 0;
+        st.ok = st.rms_db[best] > -110.0f;
+        st.channel = st.ok ? best : -1;
+
+        /* Recording: active slot, DC removed, 16 kHz -> 8 kHz by averaging. */
+        if (s_recording && st.ok) {
+            const int c = st.channel;
+            for (size_t i = 0; i < n && s_rec_len < s_rec_target; i++) {
+                decim_acc += (s_frames[2 * i + c] >> 8) - (int32_t)dc[c];
+                if (++decim_n == MIC_SAMPLE_RATE / MIC_REC_RATE) {
+                    int32_t v = decim_acc / decim_n / 32;    /* 24 -> ~19 bits, headroom kept */
+                    s_rec[s_rec_len++] = (int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
+                    decim_acc = 0;
+                    decim_n = 0;
+                }
+            }
+            if (s_rec_len >= s_rec_target) {
+                s_recording = false;
+                ESP_LOGI(TAG, "recorded %u ms", (unsigned)(s_rec_len * 1000 / MIC_REC_RATE));
+            }
+        }
+        st.recording = s_recording;
+        st.rec_ms = s_rec_len * 1000 / MIC_REC_RATE;
+        st.have_rec = !s_recording && s_rec_len > 0;
+
+        portENTER_CRITICAL(&s_lock);
+        s_st = st;
+        portEXIT_CRITICAL(&s_lock);
+
+        int64_t now = esp_log_timestamp();
+        if (now - last_log >= LOG_EVERY_MS) {
+            last_log = now;
+            ESP_LOGI(TAG, "L rms %6.1f pk %6.1f | R rms %6.1f pk %6.1f dBFS | raw %08lx %08lx | %s",
+                     st.rms_db[0], st.peak_db[0], st.rms_db[1], st.peak_db[1],
+                     (unsigned long)st.raw[0], (unsigned long)st.raw[1],
+                     st.ok ? (st.channel ? "mic on RIGHT slot" : "mic on LEFT slot") : "no signal");
+        }
+    }
+}
+
+esp_err_t mic_init(void)
+{
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
+    chan_cfg.dma_frame_num = FRAMES / 2;
+    ESP_RETURN_ON_ERROR(i2s_new_channel(&chan_cfg, NULL, &s_rx), TAG, "i2s channel");
+
+    const i2s_std_config_t std_cfg = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(MIC_SAMPLE_RATE),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {
+            .mclk = I2S_GPIO_UNUSED,
+            .bclk = BOARD_MIC_SCK,
+            .ws = BOARD_MIC_WS,
+            .dout = I2S_GPIO_UNUSED,
+            .din = BOARD_MIC_SD,
+        },
+    };
+    ESP_RETURN_ON_ERROR(i2s_channel_init_std_mode(s_rx, &std_cfg), TAG, "i2s std");
+    ESP_RETURN_ON_ERROR(i2s_channel_enable(s_rx), TAG, "i2s enable");
+
+    s_st.channel = -1;
+    BaseType_t ok = xTaskCreatePinnedToCore(mic_task, "mic", 4096, NULL, 5, NULL, 1);
+    ESP_RETURN_ON_FALSE(ok == pdPASS, ESP_ERR_NO_MEM, TAG, "task");
+    ESP_LOGI(TAG, "INMP441 on I2S1: SCK IO%d, WS IO%d, SD IO%d @ %d Hz",
+             BOARD_MIC_SCK, BOARD_MIC_WS, BOARD_MIC_SD, MIC_SAMPLE_RATE);
+    return ESP_OK;
+}
+
+void mic_get_status(mic_status_t *st)
+{
+    portENTER_CRITICAL(&s_lock);
+    *st = s_st;
+    portEXIT_CRITICAL(&s_lock);
+}
+
+void mic_record(uint32_t ms)
+{
+    if (s_recording) {
+        return;
+    }
+    if (ms > MIC_REC_MAX_MS) {
+        ms = MIC_REC_MAX_MS;
+    }
+    if (!s_rec) {
+        s_rec = malloc(MIC_REC_MAX_MS * MIC_REC_RATE / 1000 * sizeof(int16_t));
+        if (!s_rec) {
+            ESP_LOGE(TAG, "no memory for recording");
+            return;
+        }
+    }
+    audio_stop();
+    s_rec_len = 0;
+    s_rec_target = ms * MIC_REC_RATE / 1000;
+    s_recording = true;
+    ESP_LOGI(TAG, "recording %u ms", (unsigned)ms);
+}
+
+bool mic_play(void)
+{
+    if (s_recording || s_rec_len == 0) {
+        return false;
+    }
+    audio_play_pcm16(s_rec, s_rec_len, MIC_REC_RATE);
+    return true;
+}
