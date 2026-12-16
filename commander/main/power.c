@@ -45,11 +45,14 @@ void power_early_init(void)
     gpio_deep_sleep_hold_dis();
     /* The wake pin is left in RTC mode; hand it back to the digital GPIO. */
     rtc_gpio_deinit(BOARD_BOOT_BTN);
+    rtc_gpio_deinit(BOARD_BTN1);
 
     uint32_t causes = esp_sleep_get_wakeup_causes();
     s_woke = esp_reset_reason() == ESP_RST_DEEPSLEEP;
     if (causes & BIT(ESP_SLEEP_WAKEUP_EXT0)) {
         ESP_LOGI(TAG, "woke from deep sleep: BOOT button");
+    } else if (causes & BIT(ESP_SLEEP_WAKEUP_EXT1)) {
+        ESP_LOGI(TAG, "woke from deep sleep: button 1 (IO%d)", BOARD_BTN1);
     } else if (s_woke) {
         ESP_LOGI(TAG, "woke from deep sleep: causes 0x%lx", (unsigned long)causes);
     }
@@ -81,8 +84,9 @@ static void sleep_now(void)
     lvgl_port_lock(0);
     display_sleep();   /* backlight off, LCD and touch controllers powered down */
 
-    /* A held BOOT button would wake us straight away. */
+    /* A held wake button would wake us straight away. */
     bool boot_ok = wait_high(BOARD_BOOT_BTN, RELEASE_WAIT_MS);
+    bool btn1_ok = wait_high(BOARD_BTN1, RELEASE_WAIT_MS);
 
     for (size_t i = 0; i < sizeof(HOLD_PINS) / sizeof(HOLD_PINS[0]); i++) {
         gpio_reset_pin(HOLD_PINS[i].pin);
@@ -97,16 +101,26 @@ static void sleep_now(void)
      * glows faintly through the unpowered pad. Hardware fix only. */
 
     /*
-     * Wake on BOOT only. Touch wake (XPT2046 PENIRQ on IO36) was tried but
+     * Wake on BOOT (ext0) or button 1 on IO25 (ext1). Touch wake (XPT2046 PENIRQ on IO36) was tried but
      * the line never read high with the panel released: IO36 has no
      * internal pull-up and the board seems to lack an external one.
      */
+    /* RTC pull-ups only work while the RTC peripherals stay powered. */
+    esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
     if (boot_ok) {
-        rtc_gpio_pullup_en(BOARD_BOOT_BTN);
         esp_sleep_enable_ext0_wakeup(BOARD_BOOT_BTN, 0);
-        ESP_LOGI(TAG, "wake on: BOOT");
+        rtc_gpio_pullup_en(BOARD_BOOT_BTN);
+    }
+    if (btn1_ok) {
+        /* One pin, so "all low" just means "button 1 pressed". */
+        esp_sleep_enable_ext1_wakeup_io(1ULL << BOARD_BTN1, ESP_EXT1_WAKEUP_ALL_LOW);
+        rtc_gpio_pullup_en(BOARD_BTN1);
+        rtc_gpio_pulldown_dis(BOARD_BTN1);
+    }
+    if (boot_ok || btn1_ok) {
+        ESP_LOGI(TAG, "wake on:%s%s", boot_ok ? " BOOT" : "", btn1_ok ? " button 1" : "");
     } else {
-        ESP_LOGW(TAG, "BOOT still held: sleeping 10 s instead");
+        ESP_LOGW(TAG, "wake buttons still held: sleeping 10 s instead");
         esp_sleep_enable_timer_wakeup(10ULL * 1000 * 1000);
     }
     vTaskDelay(pdMS_TO_TICKS(20));   /* let the log drain */
