@@ -1,3 +1,4 @@
+#include <inttypes.h>
 #include "ui.h"
 
 #include <stdio.h>
@@ -11,6 +12,7 @@
 #include "power.h"
 #include "mic.h"
 #include "joystick.h"
+#include "buttons.h"
 
 #include "esp_chip_info.h"
 #include "esp_flash.h"
@@ -539,6 +541,43 @@ static void build_joy_tab(lv_obj_t *tab)
     lv_timer_create(joy_timer_cb, 30, NULL);
 }
 
+/* =============================== Btn tab =================================== */
+
+static lv_obj_t *s_btn_box[BUTTON_COUNT], *s_btn_label[BUTTON_COUNT];
+
+static void btn_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    for (int b = 0; b < BUTTON_COUNT; b++) {
+        button_state_t st;
+        buttons_get(b, &st);
+        lv_obj_set_style_bg_color(s_btn_box[b],
+            lv_palette_main(st.pressed ? LV_PALETTE_RED : LV_PALETTE_GREY), 0);
+        lv_label_set_text_fmt(s_btn_label[b],
+            "Button %d  (IO%d)\n%s\n\nPresses: %" PRIu32 "\nBounces: %" PRIu32 "\nPin: %s",
+            b + 1, st.gpio, st.pressed ? "PRESSED" : "released",
+            st.presses, st.bounces, st.raw_low ? "LOW" : "high");
+    }
+}
+
+static void build_btn_tab(lv_obj_t *tab)
+{
+    lv_obj_set_flex_flow(tab, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(tab, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    for (int b = 0; b < BUTTON_COUNT; b++) {
+        s_btn_box[b] = lv_obj_create(tab);
+        lv_obj_set_size(s_btn_box[b], LV_PCT(45), LV_PCT(90));
+        lv_obj_set_scrollable(s_btn_box[b], false);
+        lv_obj_set_style_bg_opa(s_btn_box[b], LV_OPA_COVER, 0);
+        s_btn_label[b] = lv_label_create(s_btn_box[b]);
+        lv_obj_set_style_text_color(s_btn_label[b], lv_color_white(), 0);
+        lv_obj_set_style_text_align(s_btn_label[b], LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_center(s_btn_label[b]);
+    }
+    btn_timer_cb(NULL);
+    lv_timer_create(btn_timer_cb, 30, NULL);
+}
+
 /* =============================== Info tab ================================ */
 
 static lv_obj_t *s_info_label;
@@ -674,5 +713,6 @@ void ui_create(void)
     build_sound_tab(lv_tabview_add_tab(tv, "Sound"));
     build_mic_tab(lv_tabview_add_tab(tv, "Mic"));
     build_joy_tab(lv_tabview_add_tab(tv, "Joy"));
+    build_btn_tab(lv_tabview_add_tab(tv, "Btn"));
     build_info_tab(lv_tabview_add_tab(tv, "Info"));
 }

@@ -187,7 +187,11 @@ has Record 3 s / Play. The serial log prints the levels every second.
   on), 4th-order 3.4 kHz low-pass, then decimated to 8 kHz, 16-bit
   (3 s = 48 kB, allocated on the first take). Full scale maps to full
   scale, so a take only clips if the mic does.
-- Playback is peak-normalised, then compressed (-20 dB threshold, 3:1,
+- Playback is peak-normalised, but the boost is capped at what a take
+  peaking at −20 dBFS would get (`PCM_NORM_FLOOR_DBFS` in `audio.c`).
+  Speech (peaks −11 to −22 dBFS) plays at full level; a silent take stays
+  near silent instead of turning room noise into a loud hiss. It is then
+  compressed (-20 dB threshold, 3:1,
   120 ms release) so speech uses more of the DAC. Even so, with the 35 %
   ceiling speech averages only ~3 DAC steps (about 5-bit resolution):
   expect a gritty, small sound. TPDF dither was tried and removed, it
@@ -195,6 +199,10 @@ has Record 3 s / Play. The serial log prints the levels every second.
 - The low byte of each 32-bit word reads `FF`: the INMP441 tri-states SD
   after its 24 data bits and the line floats high. The firmware drops those
   bits. A 100 kΩ pull-down on SD (datasheet) would tidy it.
+- After each take the log prints a "take health" line: I2S overflows,
+  blocks skipped for no signal, and sudden large sample jumps. All three
+  should be 0; anything else points at a loose mic wire. Loose wiring
+  shows as "no signal" with raw words reading `ffffffff` in both slots.
 - Noise floor, quiet room with the air conditioner running: about −50 dBFS
   RMS unfiltered (swinging −40 to −66) and a steady −72 dBFS through the
   120 Hz high-pass. The excess was air-conditioner rumble below 120 Hz;
@@ -236,6 +244,13 @@ The axes use ADC1 because ADC2 is unavailable while Wi-Fi is on.
 
 ### Buttons
 
+**Status: working.** The Btn tab shows each button (red while pressed),
+its press count, bounce count and live pin level; the serial log prints
+every press and release. Polled every 10 ms, debounced over 30 ms; no
+bounces were seen in testing. With a 4-leg tactile switch, wire
+diagonally opposite legs: same-side legs are joined inside, which shorts
+the pin to GND permanently.
+
 | Button   | Board        | Header | Notes |
 |----------|--------------|--------|-------|
 | Button 1 | IO25 to GND  | I2C    | Internal pull-up. Can wake from deep sleep. |
@@ -267,5 +282,6 @@ main/
   mic.c/h        INMP441 on I2S1: levels, slot detection, 3 s record
   adc1.c/h       shared ADC1 (battery, joystick), calibrated, mutex
   joystick.c/h   joystick axes and switch: centre, dead zone, 8-way direction
+  buttons.c/h    two push buttons: debounce, press and bounce counts
   main.c         start-up
 ```

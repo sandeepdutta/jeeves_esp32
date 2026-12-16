@@ -31,6 +31,15 @@ static volatile size_t s_rec_len, s_rec_target;
 static volatile bool s_recording;
 static volatile bool s_hpf_on = true;
 static int s_rec_clips;
+static volatile int s_rx_ovf;           /* I2S RX queue overflows (ISR) */
+static int s_rec_ovf0, s_rec_skipped, s_rec_jumps;
+static int16_t s_rec_prev;
+
+static bool IRAM_ATTR on_rx_ovf(i2s_chan_handle_t h, i2s_event_data_t *e, void *ctx)
+{
+    s_rx_ovf++;
+    return false;
+}
 
 /* 2nd-order Butterworth high-pass (RBJ biquad), direct form I. */
 typedef struct {
@@ -149,6 +158,9 @@ static void mic_task(void *arg)
         st.channel = st.ok ? best : -1;
 
         /* Recording: active slot, (high-passed), low-passed, 16 -> 8 kHz. */
+        if (s_recording && !st.ok) {
+            s_rec_skipped++;
+        }
         if (s_recording && st.ok) {
             const int c = st.channel;
             for (size_t i = 0; i < n && s_rec_len < s_rec_target; i++) {
@@ -164,6 +176,10 @@ static void mic_task(void *arg)
                         s_rec_clips++;
                         v = v > 0 ? 32767 : -32768;
                     }
+                    if (s_rec_len > 0 && abs(v - s_rec_prev) > 12000) {
+                        s_rec_jumps++;          /* sudden step: bit error? */
+                    }
+                    s_rec_prev = (int16_t)v;
                     s_rec[s_rec_len++] = (int16_t)v;
                 }
             }
@@ -178,6 +194,8 @@ static void mic_task(void *arg)
                          (unsigned)(s_rec_len * 1000 / MIC_REC_RATE),
                          s_hpf_on ? "filtered" : "unfiltered",
                          pk ? 20.0f * log10f(pk / 32768.0f) : -120.0f, s_rec_clips);
+                ESP_LOGI(TAG, "take health: %d i2s overflows, %d dead blocks skipped, %d big jumps",
+                         s_rx_ovf - s_rec_ovf0, s_rec_skipped, s_rec_jumps);
             }
         }
         st.recording = s_recording;
@@ -218,6 +236,8 @@ esp_err_t mic_init(void)
         },
     };
     ESP_RETURN_ON_ERROR(i2s_channel_init_std_mode(s_rx, &std_cfg), TAG, "i2s std");
+    const i2s_event_callbacks_t cbs = { .on_recv_q_ovf = on_rx_ovf };
+    ESP_RETURN_ON_ERROR(i2s_channel_register_event_callback(s_rx, &cbs, NULL), TAG, "i2s cb");
     ESP_RETURN_ON_ERROR(i2s_channel_enable(s_rx), TAG, "i2s enable");
 
     s_st.channel = -1;
@@ -253,6 +273,9 @@ void mic_record(uint32_t ms)
     audio_stop();
     s_rec_len = 0;
     s_rec_clips = 0;
+    s_rec_ovf0 = s_rx_ovf;
+    s_rec_skipped = 0;
+    s_rec_jumps = 0;
     s_rec_target = ms * MIC_REC_RATE / 1000;
     s_recording = true;
     ESP_LOGI(TAG, "recording %u ms", (unsigned)ms);
