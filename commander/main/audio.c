@@ -150,6 +150,8 @@ static bool render(float f0, float f1, uint32_t ms, bool noise)
 #define COMP_RATIO      3.0f
 #define COMP_RELEASE_MS 120.0f
 
+#define PCM_NORM_FLOOR_DBFS -20.0f
+
 static bool render_pcm(const int16_t *pcm, size_t len, uint32_t rate)
 {
     const float rel = expf(-1.0f / (COMP_RELEASE_MS / 1000.0f * SAMPLE_RATE));
@@ -157,7 +159,10 @@ static bool render_pcm(const int16_t *pcm, size_t len, uint32_t rate)
     const float makeup = 1.0f / powf(COMP_THRESH, 1.0f - 1.0f / COMP_RATIO);
     float env = 0;
     double sumsq = 0;
-    int peak = 1;
+    /* Normalise to the take's peak, but never boost more than a take
+     * peaking at PCM_NORM_FLOOR_DBFS would get: a silent take would
+     * otherwise turn room noise into full-scale hiss. */
+    int peak = (int)(32768.0f * powf(10.0f, PCM_NORM_FLOOR_DBFS / 20.0f));
     for (size_t i = 0; i < len; i++) {
         int a = abs(pcm[i]);
         if (a > peak) {

@@ -47,6 +47,8 @@
 #define BOARD_JOY_X             GPIO_NUM_35     /* ADC1_CH7, input only, 2-pin header */
 #define BOARD_JOY_Y             GPIO_NUM_39     /* ADC1_CH3, input only, 2-pin header */
 #define BOARD_JOY_SW            GPIO_NUM_32     /* LOW = pressed, I2C header, RTC */
+#define BOARD_BTN1              GPIO_NUM_25     /* LOW = pressed, I2C header, RTC */
+#define BOARD_BTN2              GPIO_NUM_21     /* LOW = pressed, SPI header */
 
 /* ---- microSD (SPI3/VSPI), shared with the 4-pin SPI header -------------- */
 #define BOARD_SD_CS             GPIO_NUM_5
@@ -55,7 +57,7 @@
 #define BOARD_SD_MISO           GPIO_NUM_19
 
 /*
- * Planned expansion wiring (see README "Expansion wiring"); SD card unused:
+ * Expansion wiring (see README "Expansion wiring"); SD card unused:
  *   INMP441 mic (I2S1), SPI header : SCK IO18, WS IO19, SD IO23
  *   Joystick, 2-pin header        : VRx IO35, VRy IO39 (ADC1, stick on 3.3 V)
  *   Joystick + buttons, I2C header: SW IO32, button 1 IO25 (pull-ups, RTC:
