@@ -122,7 +122,7 @@ The board has no software power-off. The lowest state is deep sleep.
 
 - **Go to sleep:** hold BOOT for 1.5 s, tap *Sleep* on the Info tab, or
   leave the screen untouched for the auto-sleep time.
-- **Wake up:** press BOOT. Waking restarts the firmware; the Info tab
+- **Wake up:** press BOOT or button 1 (IO25). Waking restarts the firmware; the Info tab
   shows "woke from sleep".
 - **Switched off before sleeping:** Wi-Fi, the amp (GPIO4 held high), the
   backlight (GPIO27 held low), the LCD controller (DISPOFF, SLPIN) and the
@@ -163,8 +163,10 @@ enables the internal pull-ups. Mic and joystick run on **3.3 V**.
 
 Deep sleep has two wake triggers: ext0 (one pin) and ext1 (several pins, but
 on the original ESP32 only "all low" or "any high", which doesn't suit
-active-low buttons). BOOT uses ext0, so one more wake button can be added on
-ext1: Button 1 or the joystick switch.
+active-low buttons). BOOT uses ext0 and **button 1 uses ext1** ("all low"
+on a single pin, RTC pull-up kept powered in sleep). A wake button held
+when sleep starts gets up to 3 s to be released; if it isn't, the board
+sleeps 10 s on a timer instead.
 
 ### Microphone (INMP441) → SPI header
 
@@ -253,7 +255,7 @@ the pin to GND permanently.
 
 | Button   | Board        | Header | Notes |
 |----------|--------------|--------|-------|
-| Button 1 | IO25 to GND  | I2C    | Internal pull-up. Can wake from deep sleep. |
+| Button 1 | IO25 to GND  | I2C    | Internal pull-up. Wakes the board from deep sleep. |
 | Button 2 | IO21 to GND  | SPI    | Internal pull-up. Can't wake the board, so give it an awake-only function. |
 
 ### Before wiring
@@ -265,7 +267,13 @@ Use a multimeter to confirm which pins on the I2C and serial headers carry
 
 - Battery: the IO34 divider ratio isn't documented. The Info tab and serial
   log (every 10 s) assume 1:2. A LiPo read 3.99–4.05 V with that ratio,
-  which is plausible, but confirm it with a multimeter.
+  and 4.12–4.13 V while charging on USB, which is plausible, but confirm
+  it with a multimeter (still to do).
+- Battery indicator: top right of every screen, icon plus percentage from
+  a single-cell LiPo curve (3.3 V = 0 %, 4.2 V = 100 %). Green at 50 % and
+  up, yellow 20–49 %, red below 20 %, with 3 % hysteresis; updated every
+  5 s and smoothed. While charging it reads 5–10 % high (charge voltage
+  sits above resting voltage); the board gives no charging signal.
 
 ## Layout
 
