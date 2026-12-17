@@ -9,3 +9,7 @@ commander/managed_components/
 commander/sdkconfig
 commander/sdkconfig.old
 commander/sdkconfig.local
+commander/apps/*/build/
+commander/apps/*/managed_components/
+commander/apps/*/sdkconfig
+commander/apps/*/sdkconfig.old
