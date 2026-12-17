@@ -88,13 +88,35 @@ On the first build the component manager downloads `esp_lcd_st7796`,
 The joystick drives the robot over **micro-ROS**: node `jeeves_commander`
 publishes `geometry_msgs/Twist` on **`/cmd_vel`** at 20 Hz, best effort
 (stick up = forward `linear.x`, stick right = turn right, negative
-`angular.z`, ROS REP 103; 0.5 m/s and 1.5 rad/s at full stick). It keeps
-publishing while connected, zeros with the stick released, so the robot can
-stop on a timeout if the stream stops. The screen shows the stick, the
+`angular.z`, ROS REP 103; 0.5 m/s and 1.5 rad/s at full stick), **only
+while the stick is pushed**. On release it sends 5 zero messages (250 ms)
+and goes quiet. The robot should stop on its own if messages stop
+mid-drive (a ~0.5 s command timeout in the base or `twist_mux`), since a
+Wi-Fi drop means the zeros never arrive. The screen shows the stick, the
 values being sent, the link state (waiting for Wi-Fi / looking for agent /
-connected with a message count), Wi-Fi and the battery.
+connected with a message count), voice status, Wi-Fi and the battery.
 
-Voice commands (push-to-talk) are still to do.
+### Voice (push-to-talk)
+
+Hold **button 2** (top) to talk, release to send. The protocol is
+[tcp_voice_protocol.md](tcp_voice_protocol.md) (v1): one TCP connection per
+utterance to `COMMANDER_VOICE_HOST:COMMANDER_VOICE_PORT` (empty host = the
+micro-ROS agent IP; port 8889), START / AUDIO / END frames out, one RESULT
+(status, heard, reply) back.
+
+- Audio: 16 kHz s16le mono, top 16 of the mic's 24 bits, 120 Hz rumble
+  high-pass, nothing else (no low-pass, gain or compression).
+- Capture starts at the press into a 1 s buffer while connecting, so the
+  first word isn't lost. Presses under 0.3 s are cancelled silently; 30 s
+  is the limit; RESULT is awaited for 15 s.
+- Screen: *Listening* with a mic level bar → *Thinking* → the result for
+  6 s (heard text and reply, *Didn't catch that*, or the robot's error),
+  or *Robot not reachable* / *Connection lost* / *No answer from robot*.
+- Test without the robot's voice node: run
+  `python3 tools/voice_test_server.py` (the spec's reference server) on any
+  machine the voice host points at; it saves `utt_NN.wav` and answers
+  *Protocol OK*. Verified on the robot: 2.2 s and 1.8 s utterances, nothing
+  dropped, RESULT within 30 ms.
 
 ### micro-ROS
 
@@ -110,7 +132,8 @@ Voice commands (push-to-talk) are still to do.
   first). After changing `app-colcon.meta`, run
   `idf.py -C apps/robot build clean-microros` and build again.
 - **Agent:** UDP, set in `sdkconfig.local` (`CONFIG_MICRO_ROS_AGENT_IP`,
-  `CONFIG_MICRO_ROS_AGENT_PORT`, default port 8888). It must be reachable
+  `CONFIG_MICRO_ROS_AGENT_PORT`). The robot (192.168.1.124) runs its agent
+  on UDP **8887**; 8888 is the old M5Stick audio bridge. It must be reachable
   from the Wi-Fi network: not `localhost`, and not a NAT-only VM or container
   address (a Parallels VM needs **Bridged** networking; a Docker agent needs
   `--net=host`). Start it with
@@ -210,8 +233,8 @@ The board has no software power-off. The lowest state is deep sleep.
 Button 1 (bottom) is the power button, since BOOT is inside the case.
 
 - **Go to sleep:** hold button 1 (or BOOT) for 1.5 s, tap *Sleep* on the
-  test app's Info tab, or leave the screen untouched for the auto-sleep
-  time.
+  test app's Info tab, or leave the board unused for the auto-sleep time
+  (touches, stick movement and button presses all count as use).
 - **Wake up:** press button 1 or BOOT. Waking restarts the firmware; the
   test app's Info tab shows "woke from sleep". The press that woke the board
   is ignored until released, so it can't send it straight back to sleep.
@@ -381,6 +404,8 @@ Use a multimeter to confirm which pins on the I2C and serial headers carry
 partitions.csv          two app slots (see Flash layout)
 sdkconfig.defaults      shared by both apps; sdkconfig.local adds Wi-Fi
 tools/flash_all.sh      build + flash each app into its slot
+tools/voice_test_server.py  reference voice server (from tcp_voice_protocol.md)
+tcp_voice_protocol.md   voice protocol v1 (Commander ↔ robot)
 components/jeeves_board/
   board.h               pin map
   jeeves_board.c/h      common start-up for every app, sleep report box
@@ -402,6 +427,8 @@ apps/robot/main/
   robot_ui.c/h          robot control screen
   teleop.c/h            joystick → cmd_vel at 20 Hz
   ros_link.c/h          micro-ROS session: agent ping, /cmd_vel publisher
+  voice.c/h             push-to-talk on button 2, voice protocol v1 over TCP
+  Kconfig.projbuild     voice host and port
 apps/robot/app-colcon.meta  micro-ROS build options (UDP transport)
 third_party/micro_ros_espidf_component/  micro-ROS (submodule, ESP32 build)
 apps/bringup/main/

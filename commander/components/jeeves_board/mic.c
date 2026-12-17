@@ -35,6 +35,10 @@ static volatile int s_rx_ovf;           /* I2S RX queue overflows (ISR) */
 static int s_rec_ovf0, s_rec_skipped, s_rec_jumps;
 static int16_t s_rec_prev;
 
+static StreamBufferHandle_t volatile s_stream;
+static volatile uint32_t s_stream_dropped;
+static int16_t s_stream_buf[FRAMES];
+
 static bool IRAM_ATTR on_rx_ovf(i2s_chan_handle_t h, i2s_event_data_t *e, void *ctx)
 {
     s_rx_ovf++;
@@ -198,6 +202,21 @@ static void mic_task(void *arg)
                          s_rx_ovf - s_rec_ovf0, s_rec_skipped, s_rec_jumps);
             }
         }
+        /* Voice stream: active slot, high-passed, 24 -> 16 bit. */
+        StreamBufferHandle_t sb = s_stream;
+        if (sb && st.ok) {
+            const int c = st.channel;
+            for (size_t i = 0; i < n; i++) {
+                int32_t v = (int32_t)lroundf(s_hp[i][c] / 256.0f);
+                s_stream_buf[i] = (int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
+            }
+            size_t want = n * sizeof(int16_t);
+            size_t sent = xStreamBufferSend(sb, s_stream_buf, want, 0);
+            if (sent < want) {
+                s_stream_dropped += want - sent;
+            }
+        }
+
         st.recording = s_recording;
         st.rec_ms = s_rec_len * 1000 / MIC_REC_RATE;
         st.have_rec = !s_recording && s_rec_len > 0;
@@ -279,6 +298,22 @@ void mic_record(uint32_t ms)
     s_rec_target = ms * MIC_REC_RATE / 1000;
     s_recording = true;
     ESP_LOGI(TAG, "recording %u ms", (unsigned)ms);
+}
+
+void mic_stream_start(StreamBufferHandle_t sb)
+{
+    s_stream_dropped = 0;
+    s_stream = sb;
+}
+
+void mic_stream_stop(void)
+{
+    s_stream = NULL;
+}
+
+uint32_t mic_stream_dropped(void)
+{
+    return s_stream_dropped;
 }
 
 void mic_set_hpf(bool on)

@@ -3,6 +3,7 @@
 #include <inttypes.h>
 
 #include "board.h"
+#include "power.h"
 #include "driver/gpio.h"
 #include "esp_check.h"
 #include "esp_log.h"
@@ -41,6 +42,7 @@ static void buttons_task(void *arg)
                     s->bounces--;          /* this edge was real */
                     if (raw) {
                         s->presses++;
+                        power_note_activity();
                     }
                     changed = true;
                 }

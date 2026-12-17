@@ -5,9 +5,10 @@
 /*
  * micro-ROS link to the robot: XRCE-DDS over UDP/Wi-Fi to a micro-ROS agent
  * (CONFIG_MICRO_ROS_AGENT_IP:PORT). Node "jeeves_commander" publishes
- * geometry_msgs/Twist on "cmd_vel" at TELEOP_HZ, best effort, all the time
- * while connected (zeros with the stick released), so the robot can stop
- * on a timeout if the stream stops. Reconnects by itself.
+ * geometry_msgs/Twist on "cmd_vel" at TELEOP_HZ, best effort, only while
+ * the stick is pushed; on release it sends STOP_REPEATS zero messages
+ * (250 ms) and then goes quiet. The robot should still stop on its own if
+ * messages stop arriving mid-drive. Reconnects by itself.
  */
 
 typedef enum {

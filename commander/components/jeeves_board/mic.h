@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/stream_buffer.h"
 
 /*
  * INMP441 I2S MEMS microphone on I2S1 (I2S0 is taken by the DAC):
@@ -41,3 +43,13 @@ bool mic_get_hpf(void);
 
 /* Play the last take on the speaker, normalised. False if none. */
 bool mic_play(void);
+
+/*
+ * Live stream for voice: MIC_SAMPLE_RATE, 16-bit signed mono, through the
+ * MIC_HPF_HZ rumble filter (always on here), no other processing. Each
+ * ~32 ms block is written to sb without blocking; what doesn't fit is
+ * dropped and counted, so a slow reader never stalls the mic.
+ */
+void mic_stream_start(StreamBufferHandle_t sb);
+void mic_stream_stop(void);
+uint32_t mic_stream_dropped(void);   /* bytes dropped since start */

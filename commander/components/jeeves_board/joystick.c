@@ -5,6 +5,7 @@
 
 #include "adc1.h"
 #include "board.h"
+#include "power.h"
 
 #include "driver/gpio.h"
 #include "esp_check.h"
@@ -119,6 +120,9 @@ static void joy_task(void *arg)
         if (INVERT_X) x = -x;
         if (INVERT_Y) y = -y;
         joy_dir_t dir = direction(x, y);
+        if (x || y || pressed) {
+            power_note_activity();      /* driving keeps the board awake */
+        }
 
         portENTER_CRITICAL(&s_lock);
         s_st.raw_x = rx;
