@@ -1,11 +1,12 @@
 menu "Jeeves robot app"
 
     config COMMANDER_VOICE_HOST
-        string "Voice host (empty = micro-ROS agent IP)"
+        string "Voice host (empty = discovered micro-ROS agent host)"
         default ""
         help
             Robot IP for push-to-talk voice (tcp_voice_protocol.md). The
-            robot is normally the micro-ROS agent host too, so leave empty.
+            robot is normally the micro-ROS agent host too, so leave empty to
+            use the agent found by discovery (or MICRO_ROS_AGENT_IP).
 
     config COMMANDER_VOICE_PORT
         int "Voice TCP port"

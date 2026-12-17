@@ -45,14 +45,16 @@ static void timer_cb(lv_timer_t *t)
     lv_bar_set_value(s_lin_bar, (int)(c.linear_x * 100 / TELEOP_MAX_LIN), LV_ANIM_OFF);
     lv_bar_set_value(s_ang_bar, (int)(-c.angular_z * 100 / TELEOP_MAX_ANG), LV_ANIM_OFF);
 
+    char agent[64];
+    ros_link_agent(agent, sizeof(agent));
     switch (ros_link_state()) {
     case ROS_LINK_CONNECTED:
         lv_label_set_text_fmt(s_link, LV_SYMBOL_OK " Robot link: %s, %lu sent",
-                              ros_link_agent(), (unsigned long)ros_link_sent());
+                              agent, (unsigned long)ros_link_sent());
         lv_obj_set_style_text_color(s_link, lv_palette_main(LV_PALETTE_GREEN), 0);
         break;
     case ROS_LINK_SEARCHING:
-        lv_label_set_text_fmt(s_link, LV_SYMBOL_REFRESH " Looking for agent %s", ros_link_agent());
+        lv_label_set_text(s_link, LV_SYMBOL_REFRESH " Discovering micro-ROS agent...");
         lv_obj_set_style_text_color(s_link, lv_palette_main(LV_PALETTE_ORANGE), 0);
         break;
     default:

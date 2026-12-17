@@ -5,6 +5,13 @@
 #include <rcl/rcl.h>
 #include <rclc/rclc.h>
 #include <rmw_microros/rmw_microros.h>
+#include <stdio.h>
+#include <sys/socket.h>
+#include <arpa/inet.h>
+#include "esp_netif.h"
+#include <string.h>
+#include <uxr/client/profile/discovery/discovery.h>
+#include <uxr/client/profile/transport/ip/ip.h>
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -20,12 +27,69 @@ static const char *TAG = "ros_link";
 #define PING_EVERY_S    1        /* agent liveness check while connected */
 #define PING_MISSES     3        /* consecutive misses = link lost */
 #define STACK_BYTES     12288
+#define DISCOVERY_TRIES 2        /* multicast 239.255.0.2:7400, agent needs --discovery */
+#define DISCOVERY_MS    500
 
 /* Cleanup results are ignored on purpose: the agent may already be gone. */
 #define IGNORE_RET(call) do { rcl_ret_t r_ = (call); (void)r_; } while (0)
 
+typedef struct {
+    char ip[40];
+    char port[6];
+    bool discovered;        /* false = configured fallback */
+    uint32_t net, mask;     /* our Wi-Fi subnet (network order), for discovery */
+} agent_addr_t;
+
+static agent_addr_t s_agent;            /* agent of the current / last session */
+static portMUX_TYPE s_agent_lock = portMUX_INITIALIZER_UNLOCKED;
 static volatile ros_link_state_t s_state = ROS_LINK_NO_WIFI;
 static volatile uint32_t s_sent;
+
+/* The agent answers once per interface it has (loopback, Docker, USB, LAN),
+ * so take only an address on our own Wi-Fi subnet. */
+static bool on_agent_found(const TransportLocator *loc, void *args)
+{
+    agent_addr_t *a = args;
+    char ip[40] = "";
+    uint16_t port;
+    uxrIpProtocol proto;
+    struct in_addr in;
+    if (a->ip[0] ||
+        !uxr_locator_to_ip(loc, ip, sizeof(ip), &port, &proto) || proto != UXR_IPv4 ||
+        inet_pton(AF_INET, ip, &in) != 1 || (in.s_addr & a->mask) != a->net) {
+        ESP_LOGD(TAG, "discovery: skipping %s", ip);
+        return false;               /* keep listening */
+    }
+    strlcpy(a->ip, ip, sizeof(a->ip));
+    snprintf(a->port, sizeof(a->port), "%u", port);
+    a->discovered = true;
+    return true;                    /* first agent on our subnet wins */
+}
+
+/* Discovery first; the configured address only if nobody answers.
+ * False = nothing to try yet (no IP from DHCP, or no agent and no fallback). */
+static bool find_agent(agent_addr_t *a)
+{
+    memset(a, 0, sizeof(*a));
+    esp_netif_ip_info_t ipi;
+    esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (!sta || esp_netif_get_ip_info(sta, &ipi) != ESP_OK || !ipi.ip.addr) {
+        return false;               /* associated but no DHCP lease yet */
+    }
+    a->mask = ipi.netmask.addr;
+    a->net = ipi.ip.addr & ipi.netmask.addr;
+    uxr_discovery_agents_default(DISCOVERY_TRIES, DISCOVERY_MS, on_agent_found, a);
+    if (a->ip[0]) {
+        return true;
+    }
+    if (CONFIG_MICRO_ROS_AGENT_IP[0]) {
+        strlcpy(a->ip, CONFIG_MICRO_ROS_AGENT_IP, sizeof(a->ip));
+        strlcpy(a->port, CONFIG_MICRO_ROS_AGENT_PORT, sizeof(a->port));
+        a->discovered = false;
+        return true;
+    }
+    return false;
+}
 
 static bool wifi_up(void)
 {
@@ -44,7 +108,12 @@ static void session(void)
         return;
     }
     rmw_init_options_t *rmw_opts = rcl_init_options_get_rmw_init_options(&opts);
-    rmw_uros_options_set_udp_address(CONFIG_MICRO_ROS_AGENT_IP, CONFIG_MICRO_ROS_AGENT_PORT, rmw_opts);
+    agent_addr_t a;
+    if (!find_agent(&a)) {
+        IGNORE_RET(rcl_init_options_fini(&opts));
+        return;
+    }
+    rmw_uros_options_set_udp_address(a.ip, a.port, rmw_opts);
 
     /* Cheap probe first, so a missing agent doesn't cost a full init. */
     if (rmw_uros_ping_agent_options(300, 1, rmw_opts) != RMW_RET_OK) {
@@ -67,8 +136,11 @@ static void session(void)
         TOPIC_CMD_VEL) == RCL_RET_OK;
 
     if (pub_ok) {
-        ESP_LOGI(TAG, "connected to agent %s:%s, publishing /%s at %d Hz",
-                 CONFIG_MICRO_ROS_AGENT_IP, CONFIG_MICRO_ROS_AGENT_PORT,
+        portENTER_CRITICAL(&s_agent_lock);
+        s_agent = a;
+        portEXIT_CRITICAL(&s_agent_lock);
+        ESP_LOGI(TAG, "connected to agent %s:%s (%s), publishing /%s at %d Hz while moving",
+                 a.ip, a.port, a.discovered ? "discovered" : "configured fallback",
                  TOPIC_CMD_VEL, TELEOP_HZ);
         s_state = ROS_LINK_CONNECTED;
         geometry_msgs__msg__Twist msg = { 0 };
@@ -142,7 +214,8 @@ static void link_task(void *arg)
 void ros_link_start(void)
 {
     xTaskCreate(link_task, "ros_link", STACK_BYTES, NULL, 5, NULL);
-    ESP_LOGI(TAG, "agent %s", ros_link_agent());
+    ESP_LOGI(TAG, "agent: discovery%s%s", CONFIG_MICRO_ROS_AGENT_IP[0] ? ", fallback " : "",
+             CONFIG_MICRO_ROS_AGENT_IP[0] ? CONFIG_MICRO_ROS_AGENT_IP ":" CONFIG_MICRO_ROS_AGENT_PORT : "");
 }
 
 ros_link_state_t ros_link_state(void)
@@ -155,7 +228,22 @@ uint32_t ros_link_sent(void)
     return s_sent;
 }
 
-const char *ros_link_agent(void)
+bool ros_link_agent_ip(char *ip, size_t len)
 {
-    return CONFIG_MICRO_ROS_AGENT_IP ":" CONFIG_MICRO_ROS_AGENT_PORT;
+    portENTER_CRITICAL(&s_agent_lock);
+    strlcpy(ip, s_agent.ip, len);
+    portEXIT_CRITICAL(&s_agent_lock);
+    return ip[0] != '\0';
+}
+
+void ros_link_agent(char *buf, size_t len)
+{
+    portENTER_CRITICAL(&s_agent_lock);
+    agent_addr_t a = s_agent;
+    portEXIT_CRITICAL(&s_agent_lock);
+    if (a.ip[0]) {
+        snprintf(buf, len, "%s:%s%s", a.ip, a.port, a.discovered ? "" : " (fallback)");
+    } else {
+        strlcpy(buf, "-", len);
+    }
 }

@@ -1,10 +1,14 @@
 #pragma once
 
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /*
  * micro-ROS link to the robot: XRCE-DDS over UDP/Wi-Fi to a micro-ROS agent
- * (CONFIG_MICRO_ROS_AGENT_IP:PORT). Node "jeeves_commander" publishes
+ * found by discovery (multicast 239.255.0.2:7400; start the agent with
+ * --discovery). If no agent answers, CONFIG_MICRO_ROS_AGENT_IP:PORT is
+ * tried instead, when set. Node "jeeves_commander" publishes
  * geometry_msgs/Twist on "cmd_vel" at TELEOP_HZ, best effort, only while
  * the stick is pushed; on release it sends STOP_REPEATS zero messages
  * (250 ms) and then goes quiet. The robot should still stop on its own if
@@ -20,4 +24,8 @@ typedef enum {
 void ros_link_start(void);
 ros_link_state_t ros_link_state(void);
 uint32_t ros_link_sent(void);       /* cmd_vel messages published */
-const char *ros_link_agent(void);   /* "ip:port" */
+/* Agent of the current / last session as "ip:port", "-" before the first. */
+void ros_link_agent(char *buf, size_t len);
+
+/* Its IP (for the voice host). False before the first connection. */
+bool ros_link_agent_ip(char *ip, size_t len);
