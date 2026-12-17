@@ -14,6 +14,7 @@
 #include "esp_lvgl_port.h"
 #include "esp_sleep.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -52,6 +53,7 @@ typedef struct {
 } sleep_mon_t;
 static RTC_DATA_ATTR sleep_mon_t s_mon;
 static power_sleep_report_t s_report;
+static volatile uint32_t s_activity_ms;     /* esp_timer ms of last non-touch use */
 
 static int battery_mv_now(void)
 {
@@ -255,8 +257,13 @@ static void power_task(void *arg)
             idle_ms = lv_display_get_inactive_time(display_get());
             lvgl_port_unlock();
         }
+        /* Stick and buttons count as activity too, not just touches. */
+        const uint32_t since = (uint32_t)(esp_timer_get_time() / 1000) - s_activity_ms;
+        if (since < idle_ms) {
+            idle_ms = since;
+        }
         if (idle_ms >= CONFIG_COMMANDER_AUTO_SLEEP_MIN * 60000u && !audio_is_playing()) {
-            ESP_LOGI(TAG, "no touch for %d min", CONFIG_COMMANDER_AUTO_SLEEP_MIN);
+            ESP_LOGI(TAG, "idle for %d min", CONFIG_COMMANDER_AUTO_SLEEP_MIN);
             sleep_now();
         }
 #endif
@@ -266,6 +273,11 @@ static void power_task(void *arg)
 void power_init(void)
 {
     xTaskCreate(power_task, "power", 3072, NULL, 3, &s_task);
+}
+
+void power_note_activity(void)
+{
+    s_activity_ms = (uint32_t)(esp_timer_get_time() / 1000);
 }
 
 void power_get_sleep_report(power_sleep_report_t *r)

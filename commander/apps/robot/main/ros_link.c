@@ -16,6 +16,7 @@ static const char *TAG = "ros_link";
 
 #define NODE_NAME       "jeeves_commander"
 #define TOPIC_CMD_VEL   "cmd_vel"
+#define STOP_REPEATS    5        /* zeros sent after release (250 ms): a lost one can't leave the robot moving */
 #define PING_EVERY_S    1        /* agent liveness check while connected */
 #define PING_MISSES     3        /* consecutive misses = link lost */
 #define STACK_BYTES     12288
@@ -73,13 +74,24 @@ static void session(void)
         geometry_msgs__msg__Twist msg = { 0 };
         TickType_t last = xTaskGetTickCount();
         int tick = 0, misses = 0;
+        int zeros_left = 0;          /* nothing to stop at connect */
         while (wifi_up()) {
             teleop_cmd_t c;
             teleop_get(&c);
-            msg.linear.x = c.linear_x;
-            msg.angular.z = c.angular_z;
-            if (rcl_publish(&pub, &msg, NULL) == RCL_RET_OK) {
-                s_sent++;
+            /* Publish only while the stick is pushed, then a few zeros. */
+            const bool moving = c.linear_x != 0.0f || c.angular_z != 0.0f;
+            if (moving) {
+                zeros_left = STOP_REPEATS;
+            }
+            if (moving || zeros_left > 0) {
+                if (!moving) {
+                    zeros_left--;
+                }
+                msg.linear.x = c.linear_x;
+                msg.angular.z = c.angular_z;
+                if (rcl_publish(&pub, &msg, NULL) == RCL_RET_OK) {
+                    s_sent++;
+                }
             }
             if (++tick >= TELEOP_HZ * PING_EVERY_S) {
                 tick = 0;

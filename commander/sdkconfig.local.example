@@ -7,4 +7,4 @@ CONFIG_ESP_WIFI_PASSWORD=""
 # micro-ROS agent for the robot app (UDP). Must be reachable from the Wi-Fi
 # network: not localhost, and not a NAT-only VM or container address.
 CONFIG_MICRO_ROS_AGENT_IP=""
-CONFIG_MICRO_ROS_AGENT_PORT="8888"
+CONFIG_MICRO_ROS_AGENT_PORT="8887"

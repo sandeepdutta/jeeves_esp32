@@ -15,13 +15,15 @@
 #include "lvgl.h"
 #include "ros_link.h"
 #include "teleop.h"
+#include "mic.h"
+#include "voice.h"
 #include "wifi.h"
 
 #define BAR_H    44
 #define PAD      190
 #define DOT      22
 
-static lv_obj_t *s_dot, *s_lin, *s_ang, *s_link, *s_wifi, *s_lin_bar, *s_ang_bar;
+static lv_obj_t *s_dot, *s_lin, *s_ang, *s_link, *s_wifi, *s_lin_bar, *s_ang_bar, *s_voice, *s_level;
 
 static void timer_cb(lv_timer_t *t)
 {
@@ -58,6 +60,51 @@ static void timer_cb(lv_timer_t *t)
         lv_obj_set_style_text_color(s_link, lv_palette_main(LV_PALETTE_ORANGE), 0);
         break;
     }
+
+    voice_status_t v;
+    voice_get(&v);
+    lv_palette_t vc = LV_PALETTE_GREY;
+    bool show_level = false;
+    switch (v.state) {
+    case VOICE_IDLE:
+        lv_label_set_text(s_voice, LV_SYMBOL_AUDIO " Hold the top button to talk");
+        break;
+    case VOICE_LISTENING: {
+        lv_label_set_text_fmt(s_voice, LV_SYMBOL_AUDIO " Listening  %lu.%lu s",
+                              (unsigned long)(v.ms / 1000), (unsigned long)(v.ms % 1000 / 100));
+        vc = LV_PALETTE_RED;
+        show_level = true;
+        mic_status_t m;
+        mic_get_status(&m);
+        if (m.channel >= 0) {
+            lv_bar_set_value(s_level, (int)m.rms_hp_db[m.channel], LV_ANIM_OFF);
+        }
+        break;
+    }
+    case VOICE_THINKING:
+        lv_label_set_text(s_voice, LV_SYMBOL_AUDIO " Thinking...");
+        vc = LV_PALETTE_BLUE;
+        break;
+    case VOICE_RESULT:
+        if (v.status == 2) {
+            lv_label_set_text(s_voice, LV_SYMBOL_AUDIO " Didn't catch that");
+            vc = LV_PALETTE_ORANGE;
+        } else if (v.status == 3) {
+            lv_label_set_text_fmt(s_voice, LV_SYMBOL_WARNING " %s", v.reply);
+            vc = LV_PALETTE_ORANGE;
+        } else {
+            lv_label_set_text_fmt(s_voice, "\"%s\"\n%s %s", v.heard,
+                                  v.status == 0 ? LV_SYMBOL_OK : LV_SYMBOL_CLOSE, v.reply);
+            vc = v.status == 0 ? LV_PALETTE_GREEN : LV_PALETTE_ORANGE;
+        }
+        break;
+    case VOICE_ERROR:
+        lv_label_set_text_fmt(s_voice, LV_SYMBOL_WARNING " %s", v.reply);
+        vc = LV_PALETTE_ORANGE;
+        break;
+    }
+    lv_obj_set_style_text_color(s_voice, lv_palette_main(vc), 0);
+    lv_obj_set_hidden(s_level, !show_level);
 
     wifi_status_t w;
     wifi_get_status(&w);
@@ -153,7 +200,14 @@ void robot_ui_create(void)
     s_link = label(col, "");
     lv_label_set_long_mode(s_link, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_width(s_link, LV_PCT(100));
-    label(col, LV_SYMBOL_AUDIO " Voice: not set up");
+    s_voice = label(col, "");
+    lv_label_set_long_mode(s_voice, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_width(s_voice, LV_PCT(100));
+    s_level = lv_bar_create(col);               /* mic level while listening */
+    lv_obj_set_size(s_level, LV_PCT(100), 8);
+    lv_bar_set_range(s_level, -70, 0);
+    lv_obj_set_style_bg_color(s_level, lv_palette_main(LV_PALETTE_RED), LV_PART_INDICATOR);
+    lv_obj_set_hidden(s_level, true);
 
     lv_obj_t *spacer = lv_obj_create(col);
     lv_obj_remove_style_all(spacer);

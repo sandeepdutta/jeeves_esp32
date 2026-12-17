@@ -21,6 +21,10 @@ void power_init(void);
 /* True if this boot is a wake from deep sleep (not a reset/power-on). */
 bool power_woke_from_sleep(void);
 
+/* The user did something other than touch the screen (stick, buttons):
+ * restarts the auto-sleep countdown. Cheap; call as often as you like. */
+void power_note_activity(void);
+
 /* Ask the watcher task to go to sleep. Safe from LVGL callbacks. */
 void power_request_sleep(void);
 

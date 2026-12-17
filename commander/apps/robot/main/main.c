@@ -13,6 +13,7 @@
 #include "robot_ui.h"
 #include "ros_link.h"
 #include "teleop.h"
+#include "voice.h"
 
 static const char *TAG = "robot";
 
@@ -42,4 +43,5 @@ void app_main(void)
     jeeves_start(&cfg);
     teleop_start();
     ros_link_start();
+    voice_start();
 }
