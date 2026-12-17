@@ -4,7 +4,8 @@
 CONFIG_ESP_WIFI_SSID=""
 CONFIG_ESP_WIFI_PASSWORD=""
 
-# micro-ROS agent for the robot app (UDP). Must be reachable from the Wi-Fi
-# network: not localhost, and not a NAT-only VM or container address.
+# micro-ROS agent for the robot app (UDP). Normally found by discovery (start
+# the agent with --discovery); this address is only the fallback when no
+# agent answers. Leave the IP empty for discovery only.
 CONFIG_MICRO_ROS_AGENT_IP=""
 CONFIG_MICRO_ROS_AGENT_PORT="8887"

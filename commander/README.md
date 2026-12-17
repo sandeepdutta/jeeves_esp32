@@ -93,15 +93,17 @@ while the stick is pushed**. On release it sends 5 zero messages (250 ms)
 and goes quiet. The robot should stop on its own if messages stop
 mid-drive (a ~0.5 s command timeout in the base or `twist_mux`), since a
 Wi-Fi drop means the zeros never arrive. The screen shows the stick, the
-values being sent, the link state (waiting for Wi-Fi / looking for agent /
-connected with a message count), voice status, Wi-Fi and the battery.
+values being sent, the link state (waiting for Wi-Fi / discovering agent /
+connected to ip:port with a message count), voice status, Wi-Fi and the battery.
 
 ### Voice (push-to-talk)
 
 Hold **button 2** (top) to talk, release to send. The protocol is
 [tcp_voice_protocol.md](tcp_voice_protocol.md) (v1): one TCP connection per
-utterance to `COMMANDER_VOICE_HOST:COMMANDER_VOICE_PORT` (empty host = the
-micro-ROS agent IP; port 8889), START / AUDIO / END frames out, one RESULT
+utterance to port 8889 (`COMMANDER_VOICE_PORT`) on the robot. The robot's IP
+is the micro-ROS agent's, found by discovery (see below), so nothing needs
+configuring; `COMMANDER_VOICE_HOST` overrides it. Pressing before any agent
+has been found shows "Robot not found yet", START / AUDIO / END frames out, one RESULT
 (status, heard, reply) back.
 
 - Audio: 16 kHz s16le mono, top 16 of the mic's 24 bits, 120 Hz rumble
@@ -131,19 +133,25 @@ micro-ROS agent IP; port 8889), START / AUDIO / END frames out, one RESULT
   `micro_ros_src/src` are already there; otherwise it clones about 30 repos
   first). After changing `app-colcon.meta`, run
   `idf.py -C apps/robot build clean-microros` and build again.
-- **Agent:** UDP, set in `sdkconfig.local` (`CONFIG_MICRO_ROS_AGENT_IP`,
-  `CONFIG_MICRO_ROS_AGENT_PORT`). The robot (192.168.1.124) runs its agent
-  on UDP **8887**; 8888 is the old M5Stick audio bridge. It must be reachable
-  from the Wi-Fi network: not `localhost`, and not a NAT-only VM or container
-  address (a Parallels VM needs **Bridged** networking; a Docker agent needs
-  `--net=host`). Start it with
-  `ros2 run micro_ros_agent micro_ros_agent udp4 --port 8888`.
+- **Agent:** UDP, found by **discovery**. The robot runs its agent on UDP
+  **8887** (8888 is the old M5Stick audio bridge) with discovery on:
+  `ros2 run micro_ros_agent micro_ros_agent udp4 --port 8887 --discovery 7400`.
+  The Commander multicasts a GET_INFO to 239.255.0.2:7400 and the agent
+  answers once per network interface (loopback, Docker, USB, LAN); only the
+  address on the Commander's own Wi-Fi subnet is used. If no agent answers,
+  `CONFIG_MICRO_ROS_AGENT_IP` / `_PORT` in `sdkconfig.local` are tried
+  instead (leave the IP empty for discovery only). The agent must be
+  reachable from the Wi-Fi network: not a NAT-only VM or container address
+  (a Parallels VM needs **Bridged** networking; a Docker agent needs
+  `--net=host`, which also lets the multicast through).
   One agent serves any number of UDP clients; `base_esp32` uses serial, so
   it needs its own serial agent alongside.
-- **Link handling** (`ros_link.c`): waits for Wi-Fi, pings the agent, then
+- **Link handling** (`ros_link.c`): waits for a Wi-Fi IP, discovers the
+  agent (about 1 s), pings it, then
   opens the session. While connected it pings every second; three misses
   end the session and it starts looking again, so stopping and restarting
-  the agent needs no reset. Verified: connects about 0.7 s after Wi-Fi,
+  the agent needs no reset (it is discovered again, so it may also move to a
+  new IP). Verified: connects about 1.5 s after the Wi-Fi IP,
   `/cmd_vel` follows the stick.
 
 ## Test & bring-up app
@@ -426,7 +434,7 @@ apps/robot/main/
   main.c                start-up, button 2 → test app
   robot_ui.c/h          robot control screen
   teleop.c/h            joystick → cmd_vel at 20 Hz
-  ros_link.c/h          micro-ROS session: agent ping, /cmd_vel publisher
+  ros_link.c/h          micro-ROS session: agent discovery + ping, /cmd_vel publisher
   voice.c/h             push-to-talk on button 2, voice protocol v1 over TCP
   Kconfig.projbuild     voice host and port
 apps/robot/app-colcon.meta  micro-ROS build options (UDP transport)

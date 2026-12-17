@@ -18,6 +18,7 @@
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 #include "mic.h"
+#include "ros_link.h"
 #include "wifi.h"
 
 static const char *TAG = "voice";
@@ -72,9 +73,19 @@ static int64_t now_ms(void)
     return esp_timer_get_time() / 1000;
 }
 
+/* The voice bridge runs on the robot, so by default it is the micro-ROS
+ * agent's host: the discovered one, else the configured agent IP.
+ * CONFIG_COMMANDER_VOICE_HOST overrides both. "" = not known yet. */
 static const char *host(void)
 {
-    return CONFIG_COMMANDER_VOICE_HOST[0] ? CONFIG_COMMANDER_VOICE_HOST : CONFIG_MICRO_ROS_AGENT_IP;
+    static char ip[40];
+    if (CONFIG_COMMANDER_VOICE_HOST[0]) {
+        return CONFIG_COMMANDER_VOICE_HOST;
+    }
+    if (!ros_link_agent_ip(ip, sizeof(ip))) {
+        strlcpy(ip, CONFIG_MICRO_ROS_AGENT_IP, sizeof(ip));
+    }
+    return ip;
 }
 
 /* ---------------------------------------------------------------- socket */
@@ -257,8 +268,10 @@ static bool utterance(void)
             set_state(VOICE_IDLE, "");
             return false;
         }
-        ESP_LOGW(TAG, "robot %s:%d not reachable", host(), CONFIG_COMMANDER_VOICE_PORT);
-        set_state(VOICE_ERROR, "Robot not reachable");
+        const char *h = host();
+        ESP_LOGW(TAG, "robot %s:%d not reachable", h[0] ? h : "(not found yet)",
+                 CONFIG_COMMANDER_VOICE_PORT);
+        set_state(VOICE_ERROR, h[0] ? "Robot not reachable" : "Robot not found yet");
         audio_play_tone(300, 150);
         return true;
     }
@@ -373,7 +386,8 @@ void voice_start(void)
     }
     xTaskCreate(voice_task, "voice", 4096, NULL, 6, NULL);
     ESP_LOGI(TAG, "push-to-talk on button 2, robot %s:%d (protocol v1)",
-             host(), CONFIG_COMMANDER_VOICE_PORT);
+             CONFIG_COMMANDER_VOICE_HOST[0] ? CONFIG_COMMANDER_VOICE_HOST : "<micro-ROS agent host>",
+             CONFIG_COMMANDER_VOICE_PORT);
 }
 
 void voice_get(voice_status_t *st)
