@@ -1,8 +1,18 @@
-# Commander
+# Jeeves Commander
 
-Firmware for the **lcdwiki 4.0" ESP32-32E display module** (E32R40T / E32N40T).
-It will take over from the M5StickC Plus2 and do more. This first version is a
-hardware bring-up and test app for the **screen, touch and speaker**.
+Firmware for the **Jeeves Commander**, a handheld robot controller built on the
+**lcdwiki 4.0" ESP32-32E display module** (E32R40T / E32N40T) with an INMP441
+mic, a thumb joystick and two push buttons. It takes over from the M5StickC
+Plus2.
+
+Two apps share the flash:
+
+| App | Folder | Slot | Purpose |
+|-----|--------|------|---------|
+| **Robot control** | `apps/robot` | ota_0 | Boots by default. Joystick → `cmd_vel`, voice commands, status. |
+| **Test & bring-up** | `apps/bringup` | ota_1 | One tab per peripheral; used when a Commander is built or tested. |
+
+Both use the drivers in `components/jeeves_board`.
 
 Module docs: <https://www.lcdwiki.com/4.0inch_ESP32-32E_Display>
 
@@ -17,28 +27,72 @@ Module docs: <https://www.lcdwiki.com/4.0inch_ESP32-32E_Display>
 | RGB LED   | R 22, G 16, B 17 (common anode, low = on). The firmware turns it off. |
 | Battery   | ADC IO34 |
 | microSD   | CS 5, MOSI 23, SCLK 18, MISO 19. **Not used**: the bus pins go to the mic (see below) |
-| Expansion | I2C header 25 / 32, SPI header 21 / 18 / 19 / 23, 2-pin header 35 / 39 (input only). See [Expansion wiring](#expansion-wiring-planned) |
+| Expansion | I2C header 25 / 32, SPI header 21 / 18 / 19 / 23, 2-pin header 35 / 39 (input only). See [Expansion wiring](#expansion-wiring) |
 
-All pins are in [main/board.h](main/board.h).
+All pins are in [components/jeeves_board/board.h](components/jeeves_board/board.h).
 
 ## Build and flash
 
-The project uses ESP-IDF 6.1, the same toolchain as `m5stick`:
+The project uses ESP-IDF 6.1, the same toolchain as `m5stick`. Build and flash
+with the script, which puts each app in its own slot:
 
 ```sh
 cd /workspaces/commander
-idf.py build
-idf.py -p /dev/ttyUSB0 -b 921600 flash monitor
+tools/flash_all.sh            # both apps (default port /dev/ttyUSB0)
+tools/flash_all.sh robot      # robot app only: ota_0, plus bootloader,
+                              # partition table and otadata (robot boots next)
+tools/flash_all.sh bringup    # test app only: ota_1, nothing else touched
+idf.py -C apps/robot -p /dev/ttyUSB0 monitor
 ```
 
-Wi-Fi credentials go in the git-ignored `sdkconfig.local`. Copy
-`sdkconfig.local.example`, fill it in, then delete `sdkconfig` so the build
-picks the values up.
+**Don't run `idf.py flash` in `apps/bringup`:** idf.py always writes the first
+app slot, so it would overwrite the robot app. In `apps/robot` it's fine.
+
+Each app has its own `build/` and `sdkconfig`, generated from the shared
+`sdkconfig.defaults`. Wi-Fi credentials go in the git-ignored
+`sdkconfig.local` (one file, used by both apps). Copy
+`sdkconfig.local.example`, fill it in, then delete `apps/*/sdkconfig` so the
+builds pick the values up. After changing a `Kconfig.projbuild`, run
+`idf.py -C apps/<app> reconfigure`.
+
+### Flash layout (`partitions.csv`)
+
+| Partition | Offset | Size | Contents |
+|-----------|--------|------|----------|
+| nvs | 0x9000 | 24 KB | touch calibration, Wi-Fi (same place as before the split, so both survived) |
+| otadata | 0xf000 | 8 KB | which app boots next |
+| phy_init | 0x11000 | 4 KB | radio calibration |
+| ota_0 | 0x20000 | 1.875 MB | robot app |
+| ota_1 | 0x200000 | 1.875 MB | test & bring-up app |
+
+Each app is about 1.27 MB, so each slot has about 600 KB spare.
+
+### Switching apps
+
+- **Robot → test app:** long-press the *Test & bring-up app* button on the
+  robot screen, or hold **button 2** (top) at power-on. The power-on route
+  works even if the robot app's screen is broken.
+- **Test app → robot:** *Back to robot control app* on the Info tab, or any
+  reset or power cycle. The test app is a one-session visit: as soon as it
+  starts it points the next boot back at the robot app.
+- **Deep sleep** wakes back into whichever app was running.
+
+Apps are found by the project name in each image (`jeeves_robot`,
+`jeeves_bringup`), not by slot position. The boot log lists both slots.
 
 On the first build the component manager downloads `esp_lcd_st7796`,
 `esp_lcd_touch_xpt2046`, `esp_lvgl_port` and LVGL 9.
 
-## What it does
+## Robot control app
+
+Status: skeleton. The screen shows the joystick pad, the `cmd_vel` it would
+send (stick up = forward `linear.x`, stick right = turn right, negative
+`angular.z`, ROS REP 103; 0.5 m/s and 1.5 rad/s at full stick, 20 Hz),
+Wi-Fi status and the battery. Nothing is sent to the robot yet: the
+transport (micro-ROS, rosbridge or UDP) and push-to-talk voice are still to
+be decided.
+
+## Test & bring-up app
 
 1. **First boot: touch calibration.** Tap and hold the centre of 4 crosses (3 for
    the fit, 1 to check it). The calibration is saved in NVS. To redo it, hold
@@ -65,6 +119,8 @@ On the first build the component manager downloads `esp_lcd_st7796`,
 | Audio sample rate | 22050 Hz | The ESP32 DAC DMA clock can't go below about 19.6 kHz |
 | Speaker amplitude ceiling | 35 % | See the power note below |
 | Auto-sleep | 5 min | Deep sleep after this long without a touch. 0 = never. |
+| Sleep battery check | 30 min | Timer wake interval for battery checks in deep sleep. 0 = off. |
+| Low battery | 3400 mV | Below this, sleep checks stop and a warning shows on the next wake. |
 
 ## Wi-Fi
 
@@ -120,10 +176,23 @@ can probably raise the ceiling.
 
 The board has no software power-off. The lowest state is deep sleep.
 
-- **Go to sleep:** hold BOOT for 1.5 s, tap *Sleep* on the Info tab, or
-  leave the screen untouched for the auto-sleep time.
-- **Wake up:** press BOOT or button 1 (IO25). Waking restarts the firmware; the Info tab
-  shows "woke from sleep".
+Button 1 (bottom) is the power button, since BOOT is inside the case.
+
+- **Go to sleep:** hold button 1 (or BOOT) for 1.5 s, tap *Sleep* on the
+  test app's Info tab, or leave the screen untouched for the auto-sleep
+  time.
+- **Wake up:** press button 1 or BOOT. Waking restarts the firmware; the
+  test app's Info tab shows "woke from sleep". The press that woke the board
+  is ignored until released, so it can't send it straight back to sleep.
+- **Battery watch while asleep:** every 30 minutes the timer wakes the chip,
+  which reads the battery first thing in `power_early_init()`, with the sleep
+  pin holds still in place (screen, backlight, amp and radio stay off), and
+  sleeps again about 0.7 s after waking. Readings are kept in RTC memory; on
+  the next button wake a box shows time asleep, number of checks and the
+  battery before and after. Below 3.40 V the checks stop, only a button
+  wakes the board, and the wake shows a red *Battery low, charge now*.
+  Tested with a 1-minute interval; the low-battery path hasn't been tested
+  on a really low battery yet.
 - **Switched off before sleeping:** Wi-Fi, the amp (GPIO4 held high), the
   backlight (GPIO27 held low), the LCD controller (DISPOFF, SLPIN) and the
   red LED.
@@ -278,18 +347,30 @@ Use a multimeter to confirm which pins on the I2C and serial headers carry
 ## Layout
 
 ```
-main/
-  board.h        pin map
-  display.c/h    SPI bus, ST7796 panel, XPT2046, backlight PWM, LVGL port
-  touch_cal.c/h  3-point affine touch calibration (NVS), calibration screen
-  audio.c/h      DAC streaming task: tones, sweeps, notes, noise
-  battery.c/h    IO34 ADC reading
-  ui.c/h         LVGL test UI
-  wifi.c/h       Wi-Fi station: connect, retry, status
-  power.c/h      deep sleep: BOOT long-press, Sleep button, auto-sleep, wake
-  mic.c/h        INMP441 on I2S1: levels, slot detection, 3 s record
-  adc1.c/h       shared ADC1 (battery, joystick), calibrated, mutex
-  joystick.c/h   joystick axes and switch: centre, dead zone, 8-way direction
-  buttons.c/h    two push buttons: debounce, press and bounce counts
-  main.c         start-up
+partitions.csv          two app slots (see Flash layout)
+sdkconfig.defaults      shared by both apps; sdkconfig.local adds Wi-Fi
+tools/flash_all.sh      build + flash each app into its slot
+components/jeeves_board/
+  board.h               pin map
+  jeeves_board.c/h      common start-up for every app, sleep report box
+  appswitch.c/h         find, select and boot the other app
+  battery_indicator.c/h top-right battery icon (green / yellow / red)
+  display.c/h           SPI bus, ST7796 panel, XPT2046, backlight PWM, LVGL port
+  touch_cal.c/h         3-point affine touch calibration (NVS), calibration screen
+  audio.c/h             DAC streaming task: tones, sweeps, notes, noise, PCM
+  battery.c/h           IO34 battery reading
+  wifi.c/h              Wi-Fi station: connect, retry, status
+  power.c/h             deep sleep: power button, auto-sleep, wake, battery watch
+  mic.c/h               INMP441 on I2S1: levels, slot detection, 3 s record
+  adc1.c/h              shared ADC1 (battery, joystick), calibrated, mutex
+  joystick.c/h          joystick axes and switch: centre, dead zone, 8-way direction
+  buttons.c/h           two push buttons: debounce, press and bounce counts
+  Kconfig.projbuild     the Commander menu
+apps/robot/main/
+  main.c                start-up, button 2 → test app
+  robot_ui.c/h          robot control screen
+  teleop.c/h            joystick → cmd_vel at 20 Hz
+apps/bringup/main/
+  main.c                start-up, next boot → robot app
+  ui.c/h                test tabs
 ```

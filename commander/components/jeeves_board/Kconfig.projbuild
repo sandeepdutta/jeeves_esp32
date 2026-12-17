@@ -28,6 +28,22 @@ menu "Commander"
             Also: long-press BOOT (1.5 s) or the Sleep button on the Info
             tab. Wakes on the BOOT button.
 
+    config COMMANDER_SLEEP_BATTERY_CHECK_MIN
+        int "Battery check interval in deep sleep, minutes (0 = off)"
+        range 0 1440
+        default 30
+        help
+            The chip wakes on a timer, reads the battery in a few hundred ms
+            with the screen, amp and radio still off, and sleeps again.
+            Readings are shown on the next real wake. Below
+            COMMANDER_BATTERY_LOW_MV the checks stop and only a button wakes
+            the board.
+
+    config COMMANDER_BATTERY_LOW_MV
+        int "Low battery level (mV), stops sleep checks and warns"
+        range 3000 3900
+        default 3400
+
     config COMMANDER_LCD_SPI_MHZ
         int "LCD SPI clock (MHz)"
         range 10 80

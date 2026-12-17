@@ -1,7 +1,10 @@
 # Target: lcdwiki 4.0" ESP32-32E display (ESP32-D0WD-V3, 4 MB flash, no PSRAM)
 CONFIG_IDF_TARGET="esp32"
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
-CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+# Two app slots: ota_0 robot app (default), ota_1 bring-up app.
+# Path is relative to each app's project folder (apps/<name>).
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../../partitions.csv"
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_FREERTOS_HZ=1000
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
