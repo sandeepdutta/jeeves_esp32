@@ -32,7 +32,6 @@ static void teleop_task(void *arg)
             ESP_LOGD(TAG, "cmd_vel lin %.2f ang %.2f", c.linear_x, c.angular_z);
             prev = c;
         }
-        /* TODO: publish to the robot (micro-ROS / rosbridge / UDP). */
         vTaskDelayUntil(&last, pdMS_TO_TICKS(1000 / TELEOP_HZ));
     }
 }
@@ -40,7 +39,7 @@ static void teleop_task(void *arg)
 void teleop_start(void)
 {
     xTaskCreate(teleop_task, "teleop", 3072, NULL, 5, NULL);
-    ESP_LOGI(TAG, "cmd_vel preview at %d Hz, max %.2f m/s, %.2f rad/s (not sent yet)",
+    ESP_LOGI(TAG, "cmd_vel preview at %d Hz, max %.2f m/s, %.2f rad/s (sent by ros_link)",
              TELEOP_HZ, TELEOP_MAX_LIN, TELEOP_MAX_ANG);
 }
 

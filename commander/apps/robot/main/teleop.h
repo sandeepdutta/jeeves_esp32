@@ -4,7 +4,7 @@
  * Joystick -> cmd_vel (geometry_msgs/Twist subset), sampled at TELEOP_HZ.
  * Stick up = forward (+linear.x), stick right = turn right (-angular.z),
  * ROS REP 103. Inside the joystick dead zone both are exactly 0.
- * Transport to the robot is not decided yet: this only computes the values.
+ * ros_link.c publishes these to the robot.
  */
 
 #define TELEOP_HZ        20

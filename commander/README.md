@@ -85,12 +85,43 @@ On the first build the component manager downloads `esp_lcd_st7796`,
 
 ## Robot control app
 
-Status: skeleton. The screen shows the joystick pad, the `cmd_vel` it would
-send (stick up = forward `linear.x`, stick right = turn right, negative
-`angular.z`, ROS REP 103; 0.5 m/s and 1.5 rad/s at full stick, 20 Hz),
-Wi-Fi status and the battery. Nothing is sent to the robot yet: the
-transport (micro-ROS, rosbridge or UDP) and push-to-talk voice are still to
-be decided.
+The joystick drives the robot over **micro-ROS**: node `jeeves_commander`
+publishes `geometry_msgs/Twist` on **`/cmd_vel`** at 20 Hz, best effort
+(stick up = forward `linear.x`, stick right = turn right, negative
+`angular.z`, ROS REP 103; 0.5 m/s and 1.5 rad/s at full stick). It keeps
+publishing while connected, zeros with the stick released, so the robot can
+stop on a timeout if the stream stops. The screen shows the stick, the
+values being sent, the link state (waiting for Wi-Fi / looking for agent /
+connected with a message count), Wi-Fi and the battery.
+
+Voice commands (push-to-talk) are still to do.
+
+### micro-ROS
+
+- **Library:** `third_party/micro_ros_espidf_component` is a submodule of
+  the jazzy fork (`sandeepdutta/micro_ros_espidf_component`), separate from
+  `/workspaces/micro_ros_espidf_component`: `libmicroros.a` lives inside the
+  component folder, and that one is built for `base_esp32`'s ESP32-S3. Here
+  it is built for the ESP32, with the UDP transport set in
+  `apps/robot/app-colcon.meta`. Only the robot app includes it (+60 KB).
+- **First build:** the first `idf.py build` of the robot app runs colcon to
+  build `libmicroros.a` (about 2 minutes if `micro_ros_dev` and
+  `micro_ros_src/src` are already there; otherwise it clones about 30 repos
+  first). After changing `app-colcon.meta`, run
+  `idf.py -C apps/robot build clean-microros` and build again.
+- **Agent:** UDP, set in `sdkconfig.local` (`CONFIG_MICRO_ROS_AGENT_IP`,
+  `CONFIG_MICRO_ROS_AGENT_PORT`, default port 8888). It must be reachable
+  from the Wi-Fi network: not `localhost`, and not a NAT-only VM or container
+  address (a Parallels VM needs **Bridged** networking; a Docker agent needs
+  `--net=host`). Start it with
+  `ros2 run micro_ros_agent micro_ros_agent udp4 --port 8888`.
+  One agent serves any number of UDP clients; `base_esp32` uses serial, so
+  it needs its own serial agent alongside.
+- **Link handling** (`ros_link.c`): waits for Wi-Fi, pings the agent, then
+  opens the session. While connected it pings every second; three misses
+  end the session and it starts looking again, so stopping and restarting
+  the agent needs no reset. Verified: connects about 0.7 s after Wi-Fi,
+  `/cmd_vel` follows the stick.
 
 ## Test & bring-up app
 
@@ -370,6 +401,9 @@ apps/robot/main/
   main.c                start-up, button 2 → test app
   robot_ui.c/h          robot control screen
   teleop.c/h            joystick → cmd_vel at 20 Hz
+  ros_link.c/h          micro-ROS session: agent ping, /cmd_vel publisher
+apps/robot/app-colcon.meta  micro-ROS build options (UDP transport)
+third_party/micro_ros_espidf_component/  micro-ROS (submodule, ESP32 build)
 apps/bringup/main/
   main.c                start-up, next boot → robot app
   ui.c/h                test tabs

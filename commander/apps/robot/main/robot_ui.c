@@ -13,6 +13,7 @@
 #include "buttons.h"
 #include "joystick.h"
 #include "lvgl.h"
+#include "ros_link.h"
 #include "teleop.h"
 #include "wifi.h"
 
@@ -41,6 +42,22 @@ static void timer_cb(lv_timer_t *t)
     lv_label_set_text(s_ang, buf);
     lv_bar_set_value(s_lin_bar, (int)(c.linear_x * 100 / TELEOP_MAX_LIN), LV_ANIM_OFF);
     lv_bar_set_value(s_ang_bar, (int)(-c.angular_z * 100 / TELEOP_MAX_ANG), LV_ANIM_OFF);
+
+    switch (ros_link_state()) {
+    case ROS_LINK_CONNECTED:
+        lv_label_set_text_fmt(s_link, LV_SYMBOL_OK " Robot link: %s, %lu sent",
+                              ros_link_agent(), (unsigned long)ros_link_sent());
+        lv_obj_set_style_text_color(s_link, lv_palette_main(LV_PALETTE_GREEN), 0);
+        break;
+    case ROS_LINK_SEARCHING:
+        lv_label_set_text_fmt(s_link, LV_SYMBOL_REFRESH " Looking for agent %s", ros_link_agent());
+        lv_obj_set_style_text_color(s_link, lv_palette_main(LV_PALETTE_ORANGE), 0);
+        break;
+    default:
+        lv_label_set_text(s_link, LV_SYMBOL_WARNING " Robot link: waiting for Wi-Fi");
+        lv_obj_set_style_text_color(s_link, lv_palette_main(LV_PALETTE_ORANGE), 0);
+        break;
+    }
 
     wifi_status_t w;
     wifi_get_status(&w);
@@ -133,8 +150,9 @@ void robot_ui_create(void)
     s_lin_bar = centre_bar(col);
     s_ang = label(col, "");
     s_ang_bar = centre_bar(col);
-    s_link = label(col, LV_SYMBOL_WARNING " Robot link: not set up (preview only)");
-    lv_obj_set_style_text_color(s_link, lv_palette_main(LV_PALETTE_ORANGE), 0);
+    s_link = label(col, "");
+    lv_label_set_long_mode(s_link, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_width(s_link, LV_PCT(100));
     label(col, LV_SYMBOL_AUDIO " Voice: not set up");
 
     lv_obj_t *spacer = lv_obj_create(col);

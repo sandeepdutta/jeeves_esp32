@@ -2,7 +2,10 @@
 cmake_minimum_required(VERSION 3.16)
 
 set(COMMANDER_ROOT "${CMAKE_CURRENT_LIST_DIR}/../..")
-set(EXTRA_COMPONENT_DIRS "${COMMANDER_ROOT}/components")
+# micro-ROS: our own checkout of the fork (built for the ESP32; the one in
+# /workspaces is built for base_esp32's ESP32-S3). Robot app only.
+set(EXTRA_COMPONENT_DIRS "${COMMANDER_ROOT}/components"
+                         "${COMMANDER_ROOT}/third_party/micro_ros_espidf_component")
 
 # Shared defaults; Wi-Fi credentials live in the git-ignored
 # commander/sdkconfig.local (see sdkconfig.local.example), used by both apps.
