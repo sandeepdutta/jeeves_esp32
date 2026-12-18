@@ -18,23 +18,18 @@
 #include "mic.h"
 #include "voice.h"
 #include "wifi.h"
+#include "wifi_icon.h"
+#include "logo.h"
 
 #define BAR_H    44
-#define PAD      190
-#define DOT      22
+#define LOGO_SCALE 0.375f       /* 91 x 100 px */
 
-static lv_obj_t *s_dot, *s_lin, *s_ang, *s_link, *s_wifi, *s_lin_bar, *s_ang_bar, *s_voice, *s_level;
+static lv_obj_t *s_wifi_icon;
+static lv_obj_t *s_lin, *s_ang, *s_link, *s_wifi, *s_lin_bar, *s_ang_bar, *s_voice, *s_level;
 
 static void timer_cb(lv_timer_t *t)
 {
     (void)t;
-    joy_state_t j;
-    joystick_get(&j);
-    const int half = (PAD - DOT) / 2;
-    lv_obj_align(s_dot, LV_ALIGN_CENTER, j.x * half / 100, -j.y * half / 100);
-    lv_obj_set_style_bg_color(s_dot,
-        lv_palette_main(j.pressed ? LV_PALETTE_RED : LV_PALETTE_BLUE), 0);
-
     teleop_cmd_t c;
     teleop_get(&c);
     char buf[48];
@@ -110,12 +105,13 @@ static void timer_cb(lv_timer_t *t)
 
     wifi_status_t w;
     wifi_get_status(&w);
+    wifi_icon_set(s_wifi_icon, w.connected, w.rssi);
     if (!w.configured) {
-        lv_label_set_text(s_wifi, LV_SYMBOL_WIFI " not configured");
+        lv_label_set_text(s_wifi, "not configured");
     } else if (w.connected) {
-        lv_label_set_text_fmt(s_wifi, LV_SYMBOL_WIFI " %s  %d dBm", w.ip, w.rssi);
+        lv_label_set_text(s_wifi, w.ip);
     } else {
-        lv_label_set_text(s_wifi, LV_SYMBOL_WIFI " connecting...");
+        lv_label_set_text(s_wifi, "connecting...");
     }
 }
 
@@ -160,11 +156,18 @@ void robot_ui_create(void)
     lv_obj_t *title = label(bar, "Jeeves");
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
     lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    s_wifi = label(bar, "");
+    lv_obj_t *net = lv_obj_create(bar);           /* signal icon + IP */
+    lv_obj_remove_style_all(net);
+    lv_obj_set_size(net, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(net, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(net, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(net, 6, 0);
+    s_wifi_icon = wifi_icon_create(net);
+    s_wifi = label(net, "");
     lv_obj_set_style_text_color(s_wifi, lv_color_white(), 0);
     battery_indicator_create(BAR_H);
 
-    /* ---- body: pad left, status right ---- */
+    /* ---- body: logo top left, status right ---- */
     lv_obj_t *body = lv_obj_create(scr);
     lv_obj_remove_style_all(body);
     lv_obj_set_size(body, LV_PCT(100), 320 - BAR_H);
@@ -172,19 +175,9 @@ void robot_ui_create(void)
     lv_obj_set_style_pad_all(body, 10, 0);
     lv_obj_set_style_pad_column(body, 12, 0);
     lv_obj_set_flex_flow(body, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
+    lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);  /* logo at the top */
 
-    lv_obj_t *pad = lv_obj_create(body);
-    lv_obj_set_size(pad, PAD, PAD);
-    lv_obj_set_scrollable(pad, false);
-    lv_obj_set_style_pad_all(pad, 0, 0);
-    lv_obj_set_style_radius(pad, PAD / 2, 0);
-    s_dot = lv_obj_create(pad);
-    lv_obj_remove_style_all(s_dot);
-    lv_obj_set_size(s_dot, DOT, DOT);
-    lv_obj_set_style_radius(s_dot, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_opa(s_dot, LV_OPA_COVER, 0);
-    lv_obj_center(s_dot);
+    logo_create(body, LOGO_SCALE);
 
     lv_obj_t *col = lv_obj_create(body);
     lv_obj_remove_style_all(col);

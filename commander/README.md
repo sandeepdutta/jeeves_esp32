@@ -92,19 +92,27 @@ publishes `geometry_msgs/Twist` on **`/cmd_vel`** at 20 Hz, best effort
 while the stick is pushed**. On release it sends 5 zero messages (250 ms)
 and goes quiet. The robot should stop on its own if messages stop
 mid-drive (a ~0.5 s command timeout in the base or `twist_mux`), since a
-Wi-Fi drop means the zeros never arrive. The screen shows the stick, the
-values being sent, the link state (waiting for Wi-Fi / discovering agent /
-connected to ip:port with a message count), voice status, Wi-Fi and the battery.
+Wi-Fi drop means the zeros never arrive. The screen shows the HR logo, the
+values being sent (with centre bars), the link state (waiting for Wi-Fi / discovering agent /
+connected to ip:port with a message count), voice status, the Wi-Fi signal
+icon with the IP, and the battery.
 
 ### Voice (push-to-talk)
 
 Hold **button 2** (top) to talk, release to send. The protocol is
 [tcp_voice_protocol.md](tcp_voice_protocol.md) (v1): one TCP connection per
-utterance to port 8889 (`COMMANDER_VOICE_PORT`) on the robot. The robot's IP
-is the micro-ROS agent's, found by discovery (see below), so nothing needs
+utterance to port 8889 (`COMMANDER_VOICE_PORT`) on the robot, START / AUDIO /
+END frames out, one RESULT (status, heard, reply) back. The robot's IP is the
+micro-ROS agent's, found by discovery (see below), so nothing needs
 configuring; `COMMANDER_VOICE_HOST` overrides it. Pressing before any agent
-has been found shows "Robot not found yet", START / AUDIO / END frames out, one RESULT
-(status, heard, reply) back.
+has been found shows "Robot not found yet".
+
+Sounds: a short tick when the utterance has been sent, the **heard** chime
+(hopeful, rising G–B–D–A) when the RESULT says it was a command (status 0),
+the **pardon** chime (a questioning dip and upward slide) for "not a
+command" or "no speech" (status 1, 2), a low buzz when the robot can't be
+reached. **Success** and **failure**
+chimes exist (`audio_play_cue`) but aren't triggered yet.
 
 - Audio: 16 kHz s16le mono, top 16 of the mic's 24 bits, 120 Hz rumble
   high-pass, nothing else (no low-pass, gain or compression).
@@ -159,7 +167,7 @@ has been found shows "Robot not found yet", START / AUDIO / END frames out, one 
 1. **First boot: touch calibration.** Tap and hold the centre of 4 crosses (3 for
    the fit, 1 to check it). The calibration is saved in NVS. To redo it, hold
    **BOOT** while you reset the board, or use *Touch > Calibrate*.
-2. A short **chirp** at start-up confirms the speaker works.
+2. A three-note **start-up chime** (C–G–E) confirms the speaker works.
 3. Test UI with four tabs:
    - **Screen**: Red, Green and Blue swatches (checks colour order), a
      full-screen colour test (R, G, B, white, black, grey ramp: tap to step
@@ -167,7 +175,8 @@ has been found shows "Robot not found yet", START / AUDIO / END frames out, one 
    - **Touch**: draw with your finger, with live raw ADC values, pressure and
      screen coordinates.
    - **Sound**: volume, a 100 Hz–5 kHz tone slider, 1 kHz beep, a
-     100 Hz–8 kHz sweep, scale, melody, white noise and stop.
+     100 Hz–8 kHz sweep, scale, melody, white noise, the five chime cues
+     (start-up, heard, pardon, success, failure) and stop.
    - **Info**: chip, heap, uptime, IO34 battery-pin voltage and touch
      calibration coefficients.
 
@@ -192,11 +201,15 @@ disconnect reason.
 
 Two limits keep it from browning out the board on USB power:
 
-- **Wi-Fi starts before the backlight turns on.** The radio's start-up surge
-  plus the backlight put the board into a POWERON reset loop. The screen
-  stays dark for about 2 s at boot while Wi-Fi starts. If auto-start is
-  turned off (`COMMANDER_WIFI_AUTOSTART`), the Info tab's **Connect Wi-Fi**
-  button does the same, dimming the backlight while the radio starts.
+- **On USB power alone, Wi-Fi must start before the backlight turns on.**
+  The radio's start-up surge plus the backlight put the board into a
+  POWERON reset loop. With the LiPo connected this is no longer needed: the
+  screen lights about 1.3 s after reset and Wi-Fi starts right after
+  (6 reboots, no brown-out). For a board without a battery, turn on
+  `COMMANDER_WIFI_BEFORE_BACKLIGHT`, which keeps the screen dark for about
+  2 s while Wi-Fi starts. If auto-start is turned off
+  (`COMMANDER_WIFI_AUTOSTART`), the Info tab's **Connect Wi-Fi** button
+  dims the backlight while the radio starts.
 - **Transmit power is capped at 14 dBm** (`CONFIG_ESP_PHY_MAX_WIFI_TX_POWER`,
   default 20). The cap alone didn't stop the resets, but it lowers the current
   peaks. 14 dBm booted cleanly 3 out of 3 times; raise it further only with a
@@ -419,6 +432,8 @@ components/jeeves_board/
   jeeves_board.c/h      common start-up for every app, sleep report box
   appswitch.c/h         find, select and boot the other app
   battery_indicator.c/h top-right battery icon (green / yellow / red)
+  wifi_icon.c/h         Wi-Fi signal icon: arcs lit by RSSI
+  logo.c/h              the HR logo drawn with LVGL shapes, any scale
   display.c/h           SPI bus, ST7796 panel, XPT2046, backlight PWM, LVGL port
   touch_cal.c/h         3-point affine touch calibration (NVS), calibration screen
   audio.c/h             DAC streaming task: tones, sweeps, notes, noise, PCM

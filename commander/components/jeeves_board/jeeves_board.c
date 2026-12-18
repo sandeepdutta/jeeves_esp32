@@ -158,17 +158,21 @@ void jeeves_start(const jeeves_start_cfg_t *cfg)
     }
     lvgl_port_unlock();
 
-#if CONFIG_COMMANDER_WIFI_AUTOSTART
-    /* Start the radio while the backlight is still off: on weak USB power
-     * its start-up surge plus the backlight browns the board out. */
+#if CONFIG_COMMANDER_WIFI_AUTOSTART && CONFIG_COMMANDER_WIFI_BEFORE_BACKLIGHT
+    /* USB-only power: start the radio while the backlight is still off, its
+     * start-up surge plus the backlight browns a weak supply out. */
     ESP_ERROR_CHECK(wifi_init());
     vTaskDelay(pdMS_TO_TICKS(2000));
-#else
-    /* Let LVGL draw the first frame before lighting the backlight. */
-    vTaskDelay(pdMS_TO_TICKS(150));
-#endif
     display_set_brightness(80);
-    audio_play_sweep(400, 1600, 250);   /* start-up chirp: speaker check */
+#else
+    /* Let LVGL draw the first frame, light the screen, then the radio. */
+    vTaskDelay(pdMS_TO_TICKS(150));
+    display_set_brightness(80);
+#if CONFIG_COMMANDER_WIFI_AUTOSTART
+    ESP_ERROR_CHECK(wifi_init());
+#endif
+#endif
+    audio_play_cue(AUDIO_CUE_STARTUP);  /* start-up chime: speaker check */
 
     power_init();
     xTaskCreate(battery_log_task, "bat_log", 3072, NULL, 2, NULL);
