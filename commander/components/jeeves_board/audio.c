@@ -34,6 +34,7 @@ typedef enum {
     CMD_NOISE,
     CMD_CLICK,
     CMD_PCM,
+    CMD_CUE,
 } audio_cmd_type_t;
 
 typedef struct {
@@ -249,6 +250,132 @@ static const note_t MELODY[] = {
     {1319, 140}, {1568, 450},
 };
 
+/* ------------------------------------------------------------- chime cues */
+
+/*
+ * A cue is up to 4 chime notes. Each starts at its own time and rings
+ * (exponential decay) into the next, like a struck bell or a glockenspiel,
+ * instead of the hard on/off of a test tone. Pitches stay at 500 Hz and up:
+ * the small speaker can't do less, and bass is what browns out USB power.
+ */
+#define CUE_VOICES      4
+#define CHIME_ATTACK_MS 4
+#define CHIME_RELEASE_MS 12
+#define CHIME_H2        0.22f       /* 2nd harmonic: warmth, carries on a tiny speaker */
+#define CHIME_GAIN      0.62f       /* per voice, so overlapping notes don't clip */
+
+typedef struct {
+    uint16_t at_ms;     /* start, from the beginning of the cue */
+    uint16_t hz;
+    uint16_t hz_end;    /* 0 = steady; else glide to this over the note */
+    uint16_t ms;        /* length including the ring-out */
+    uint16_t tau_ms;    /* decay time constant */
+} chime_t;
+
+typedef struct {
+    chime_t n[CUE_VOICES];
+    int count;
+} cue_def_t;
+
+/* Note names: B4 494, C5 523, Eb5 622, E5 659, G5 784, A5 880, B5 988,
+ * C6 1047, D6 1175, E6 1319, F#6 1480, G6 1568, A6 1760. */
+static const cue_def_t CUES[] = {
+    [AUDIO_CUE_STARTUP] = { .count = 3, .n = {
+        {   0,  523,    0, 450, 160 },          /* C5 */
+        { 150,  784,    0, 450, 160 },          /* G5 */
+        { 300, 1319,    0, 800, 300 },          /* E6, rings out */
+    } },
+    [AUDIO_CUE_HEARD] = { .count = 4, .n = {
+        {   0,  784,    0, 300, 110 },          /* G5 */
+        {  75,  988,    0, 300, 110 },          /* B5 */
+        { 150, 1175,    0, 400, 150 },          /* D6 */
+        { 260, 1760,    0, 700, 280 },          /* A6: the 9th, open, "on it..." */
+    } },
+    [AUDIO_CUE_PARDON] = { .count = 3, .n = {
+        {   0, 1047,    0, 260, 100 },          /* C6 */
+        { 140,  880,    0, 260, 100 },          /* A5: dip */
+        { 280,  988, 1480, 520, 260 },          /* B5 sliding up to F#6: "?" */
+    } },
+    [AUDIO_CUE_SUCCESS] = { .count = 3, .n = {
+        {   0, 1047,    0, 250,  90 },          /* C6 */
+        {  90, 1319,    0, 250,  90 },          /* E6 */
+        { 180, 1568,    0, 700, 260 },          /* G6, bright finish */
+    } },
+    [AUDIO_CUE_FAILURE] = { .count = 3, .n = {
+        {   0,  784,    0, 380, 150 },          /* G5 */
+        { 220,  622,    0, 380, 150 },          /* Eb5 */
+        { 440,  523,  494, 750, 320 },          /* C5, sagging flat */
+    } },
+};
+
+static bool render_cue(const cue_def_t *c)
+{
+    uint32_t total_ms = 0;
+    for (int v = 0; v < c->count; v++) {
+        const uint32_t end = c->n[v].at_ms + c->n[v].ms;
+        total_ms = end > total_ms ? end : total_ms;
+    }
+    const uint32_t total = (uint64_t)SAMPLE_RATE * total_ms / 1000;
+    const float atk = SAMPLE_RATE * CHIME_ATTACK_MS / 1000.0f;
+    const float rel = SAMPLE_RATE * CHIME_RELEASE_MS / 1000.0f;
+    float phase[CUE_VOICES] = { 0 };
+    uint32_t start[CUE_VOICES], len[CUE_VOICES];
+    float decay[CUE_VOICES], env_tail[CUE_VOICES];
+    for (int v = 0; v < c->count; v++) {
+        start[v] = (uint64_t)SAMPLE_RATE * c->n[v].at_ms / 1000;
+        len[v] = (uint64_t)SAMPLE_RATE * c->n[v].ms / 1000;
+        decay[v] = expf(-1000.0f / (SAMPLE_RATE * (float)c->n[v].tau_ms));  /* per sample */
+        env_tail[v] = 1.0f;
+    }
+
+    uint32_t i = 0;
+    while (i < total) {
+        if (interrupted()) {
+            return false;
+        }
+        const float amp = 127.0f * CONFIG_COMMANDER_AUDIO_MAX_AMPLITUDE / 100.0f * s_volume / 100.0f;
+        size_t n = 0;
+        for (; n < CHUNK && i < total; n++, i++) {
+            float mix = 0;
+            for (int v = 0; v < c->count; v++) {
+                if (i < start[v] || i >= start[v] + len[v]) {
+                    continue;
+                }
+                const uint32_t t = i - start[v];
+                const chime_t *nt = &c->n[v];
+                float f = nt->hz;
+                if (nt->hz_end) {
+                    f += ((float)nt->hz_end - nt->hz) * t / len[v];
+                }
+                phase[v] += 2.0f * (float)M_PI * f / SAMPLE_RATE;
+                if (phase[v] > 2.0f * (float)M_PI) {
+                    phase[v] -= 2.0f * (float)M_PI;
+                }
+                /* attack ramp, exponential ring, short release at the end */
+                float env = env_tail[v];
+                env_tail[v] *= decay[v];
+                if (t < atk) {
+                    env *= t / atk;
+                }
+                if (len[v] - t < rel) {
+                    env *= (len[v] - t) / rel;
+                }
+                const float sn = sinf(phase[v]), cs = cosf(phase[v]);
+                mix += env * (sn + CHIME_H2 * 2.0f * sn * cs) / (1.0f + CHIME_H2);
+            }
+            mix *= CHIME_GAIN;
+            mix = mix > 1.0f ? 1.0f : (mix < -1.0f ? -1.0f : mix);
+            const float x = mix * amp;
+            s_hpf_y = HPF_A * (s_hpf_y + x - s_hpf_x);
+            s_hpf_x = x;
+            int sv = DAC_MID + (int)lroundf(s_hpf_y);
+            s_buf[n] = (uint8_t)(sv < 0 ? 0 : (sv > 255 ? 255 : sv));
+        }
+        write_samples(s_buf, n);
+    }
+    return true;
+}
+
 static void audio_task(void *arg)
 {
     (void)arg;
@@ -286,6 +413,11 @@ static void audio_task(void *arg)
             break;
         case CMD_PCM:
             render_pcm(cmd.pcm, cmd.len, cmd.f0);
+            break;
+        case CMD_CUE:
+            if (cmd.f0 < sizeof(CUES) / sizeof(CUES[0])) {
+                render_cue(&CUES[cmd.f0]);
+            }
             break;
         default:
             break;
@@ -365,6 +497,7 @@ void audio_play_melody(void) { send(CMD_MELODY, 0, 0, 0); }
 void audio_play_noise(uint32_t duration_ms) { send(CMD_NOISE, 0, 0, duration_ms); }
 void audio_play_click(void) { send(CMD_CLICK, 0, 0, 0); }
 void audio_stop(void) { send(CMD_STOP, 0, 0, 0); }
+void audio_play_cue(audio_cue_t cue) { send(CMD_CUE, (uint32_t)cue, 0, 0); }
 
 void audio_play_pcm16(const int16_t *buf, size_t len, uint32_t rate)
 {

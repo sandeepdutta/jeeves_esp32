@@ -291,7 +291,8 @@ static void freq_cb(lv_event_t *e)
     lv_label_set_text_fmt(label, "Tone frequency: %d Hz", (int)lv_slider_get_value(slider));
 }
 
-typedef enum { SND_TONE, SND_BEEP, SND_SWEEP, SND_SCALE, SND_MELODY, SND_NOISE, SND_STOP } snd_t;
+typedef enum { SND_TONE, SND_BEEP, SND_SWEEP, SND_SCALE, SND_MELODY, SND_NOISE,
+               SND_CUE_STARTUP, SND_CUE_HEARD, SND_CUE_PARDON, SND_CUE_SUCCESS, SND_CUE_FAILURE, SND_STOP } snd_t;
 
 static void sound_btn_cb(lv_event_t *e)
 {
@@ -302,6 +303,11 @@ static void sound_btn_cb(lv_event_t *e)
     case SND_SCALE:  audio_play_scale(); break;
     case SND_MELODY: audio_play_melody(); break;
     case SND_NOISE:  audio_play_noise(1500); break;
+    case SND_CUE_STARTUP: audio_play_cue(AUDIO_CUE_STARTUP); break;
+    case SND_CUE_HEARD:   audio_play_cue(AUDIO_CUE_HEARD); break;
+    case SND_CUE_PARDON:  audio_play_cue(AUDIO_CUE_PARDON); break;
+    case SND_CUE_SUCCESS: audio_play_cue(AUDIO_CUE_SUCCESS); break;
+    case SND_CUE_FAILURE: audio_play_cue(AUDIO_CUE_FAILURE); break;
     case SND_STOP:   audio_stop(); break;
     }
 }
@@ -340,6 +346,11 @@ static void build_sound_tab(lv_obj_t *tab)
         {LV_SYMBOL_AUDIO " Scale",       SND_SCALE},
         {LV_SYMBOL_AUDIO " Melody",      SND_MELODY},
         {"White noise",                  SND_NOISE},
+        {LV_SYMBOL_BELL " Start-up",     SND_CUE_STARTUP},
+        {LV_SYMBOL_BELL " Heard",        SND_CUE_HEARD},
+        {LV_SYMBOL_BELL " Pardon?",      SND_CUE_PARDON},
+        {LV_SYMBOL_BELL " Success",      SND_CUE_SUCCESS},
+        {LV_SYMBOL_BELL " Failure",      SND_CUE_FAILURE},
         {LV_SYMBOL_STOP " Stop",         SND_STOP},
     };
     for (size_t i = 0; i < sizeof(BTNS) / sizeof(BTNS[0]); i++) {

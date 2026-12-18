@@ -1,6 +1,6 @@
 # Shared Jeeves Commander board support: used by apps/robot and apps/bringup.
 idf_component_register(
-    SRCS "jeeves_board.c" "appswitch.c" "battery_indicator.c"
+    SRCS "jeeves_board.c" "appswitch.c" "battery_indicator.c" "wifi_icon.c" "logo.c"
          "display.c" "touch_cal.c" "audio.c" "battery.c" "wifi.c" "power.c"
          "mic.c" "adc1.c" "joystick.c" "buttons.c"
     INCLUDE_DIRS "."

@@ -224,6 +224,11 @@ static bool read_result(int s)
         s_st = r;
         portEXIT_CRITICAL(&s_lock);
         ESP_LOGI(TAG, "RESULT %u: heard \"%s\", reply \"%s\"", r.status, r.heard, r.reply);
+        if (r.status == 0) {
+            audio_play_cue(AUDIO_CUE_HEARD);    /* recognised as a command */
+        } else if (r.status == 1 || r.status == 2) {
+            audio_play_cue(AUDIO_CUE_PARDON);   /* not a command / no speech */
+        }
         return true;
     }
     return false;
