@@ -9,7 +9,7 @@
  * found by discovery (multicast 239.255.0.2:7400; start the agent with
  * --discovery). If no agent answers, CONFIG_MICRO_ROS_AGENT_IP:PORT is
  * tried instead, when set. Node "jeeves_commander" publishes
- * geometry_msgs/Twist on "cmd_vel" at TELEOP_HZ, best effort, only while
+ * geometry_msgs/TwistStamped on "cmd_vel" at TELEOP_HZ, best effort, only while
  * the stick is pushed; on release it sends STOP_REPEATS zero messages
  * (250 ms) and then goes quiet. The robot should still stop on its own if
  * messages stop arriving mid-drive. Reconnects by itself.

@@ -7,7 +7,7 @@ import struct
 import sys
 import wave
 
-PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8889
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8886
 
 
 def recv_exact(conn, n):

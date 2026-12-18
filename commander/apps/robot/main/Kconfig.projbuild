@@ -1,5 +1,22 @@
 menu "Jeeves robot app"
 
+    config COMMANDER_STICK_EXPO
+        int "Joystick expo (progressive response), %"
+        range 0 100
+        default 70
+        help
+            0 = linear. Higher = gentler around the centre for fine
+            control, still full speed at full stick:
+            out = x * (1 - e + e * x^2). At 70: 25 % stick -> 8 %,
+            50 % -> 24 %, 75 % -> 52 % of the maximum.
+
+    config COMMANDER_CMD_VEL_FRAME
+        string "frame_id for /cmd_vel (TwistStamped)"
+        default "base_link"
+        help
+            header.frame_id of the geometry_msgs/TwistStamped published on
+            /cmd_vel. The stamp is the robot's clock (synced via the agent).
+
     config COMMANDER_VOICE_HOST
         string "Voice host (empty = discovered micro-ROS agent host)"
         default ""
@@ -11,6 +28,6 @@ menu "Jeeves robot app"
     config COMMANDER_VOICE_PORT
         int "Voice TCP port"
         range 1 65535
-        default 8889
+        default 8886
 
 endmenu
