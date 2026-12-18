@@ -86,9 +86,9 @@ On the first build the component manager downloads `esp_lcd_st7796`,
 ## Robot control app
 
 The joystick drives the robot over **micro-ROS**: node `jeeves_commander`
-publishes `geometry_msgs/Twist` on **`/cmd_vel`** at 20 Hz, best effort
+publishes `geometry_msgs/TwistStamped` (ROS 2 Jazzy convention; stamp = robot clock via agent time sync, frame `base_link`, `COMMANDER_CMD_VEL_FRAME`) on **`/cmd_vel`** at 20 Hz, best effort
 (stick up = forward `linear.x`, stick right = turn right, negative
-`angular.z`, ROS REP 103; 0.5 m/s and 1.5 rad/s at full stick), **only
+`angular.z`, ROS REP 103; 0.5 m/s and 1.5 rad/s at full stick, progressive in between: an expo curve, `COMMANDER_STICK_EXPO` 70 %, gives 24 % at half stick), **only
 while the stick is pushed**. On release it sends 5 zero messages (250 ms)
 and goes quiet. The robot should stop on its own if messages stop
 mid-drive (a ~0.5 s command timeout in the base or `twist_mux`), since a
@@ -101,7 +101,7 @@ icon with the IP, and the battery.
 
 Hold **button 2** (top) to talk, release to send. The protocol is
 [tcp_voice_protocol.md](tcp_voice_protocol.md) (v1): one TCP connection per
-utterance to port 8889 (`COMMANDER_VOICE_PORT`) on the robot, START / AUDIO /
+utterance to port 8886 (`COMMANDER_VOICE_PORT`) on the robot, START / AUDIO /
 END frames out, one RESULT (status, heard, reply) back. The robot's IP is the
 micro-ROS agent's, found by discovery (see below), so nothing needs
 configuring; `COMMANDER_VOICE_HOST` overrides it. Pressing before any agent

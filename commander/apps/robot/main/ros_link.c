@@ -1,10 +1,11 @@
 #include "ros_link.h"
 
-#include <geometry_msgs/msg/twist.h>
+#include <geometry_msgs/msg/twist_stamped.h>
 #include <rcl/error_handling.h>
 #include <rcl/rcl.h>
 #include <rclc/rclc.h>
 #include <rmw_microros/rmw_microros.h>
+#include <rmw_microros/time_sync.h>
 #include <stdio.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
@@ -29,6 +30,8 @@ static const char *TAG = "ros_link";
 #define STACK_BYTES     12288
 #define DISCOVERY_TRIES 2        /* multicast 239.255.0.2:7400, agent needs --discovery */
 #define DISCOVERY_MS    500
+#define TIME_SYNC_MS    200      /* agent clock sync: timeout per attempt */
+#define RESYNC_EVERY_S  60       /* the ESP32 clock drifts; resync once a minute */
 
 /* Cleanup results are ignored on purpose: the agent may already be gone. */
 #define IGNORE_RET(call) do { rcl_ret_t r_ = (call); (void)r_; } while (0)
@@ -132,20 +135,29 @@ static void session(void)
     rcl_publisher_t pub = rcl_get_zero_initialized_publisher();
     bool node_ok = rclc_node_init_default(&node, NODE_NAME, "", &support) == RCL_RET_OK;
     bool pub_ok = node_ok && rclc_publisher_init_best_effort(
-        &pub, &node, ROSIDL_GET_MSG_TYPE_SUPPORT(geometry_msgs, msg, Twist),
+        &pub, &node, ROSIDL_GET_MSG_TYPE_SUPPORT(geometry_msgs, msg, TwistStamped),
         TOPIC_CMD_VEL) == RCL_RET_OK;
 
     if (pub_ok) {
         portENTER_CRITICAL(&s_agent_lock);
         s_agent = a;
         portEXIT_CRITICAL(&s_agent_lock);
-        ESP_LOGI(TAG, "connected to agent %s:%s (%s), publishing /%s at %d Hz while moving",
+        /* Stamps in the agent host's clock (the robot's), so the base can
+         * age-check commands (Jazzy diff_drive_controller: cmd_vel_timeout). */
+        const bool synced = rmw_uros_sync_session(TIME_SYNC_MS) == RMW_RET_OK;
+        ESP_LOGI(TAG, "connected to agent %s:%s (%s), publishing /%s (TwistStamped, frame %s, "
+                 "time %s) at %d Hz while moving",
                  a.ip, a.port, a.discovered ? "discovered" : "configured fallback",
-                 TOPIC_CMD_VEL, TELEOP_HZ);
+                 TOPIC_CMD_VEL, CONFIG_COMMANDER_CMD_VEL_FRAME,
+                 synced ? "synced to agent" : "NOT synced, stamp 0", TELEOP_HZ);
         s_state = ROS_LINK_CONNECTED;
-        geometry_msgs__msg__Twist msg = { 0 };
+        geometry_msgs__msg__TwistStamped msg = { 0 };
+        static char frame[] = CONFIG_COMMANDER_CMD_VEL_FRAME;
+        msg.header.frame_id.data = frame;
+        msg.header.frame_id.size = sizeof(frame) - 1;
+        msg.header.frame_id.capacity = sizeof(frame);
         TickType_t last = xTaskGetTickCount();
-        int tick = 0, misses = 0;
+        int tick = 0, misses = 0, resync = 0;
         int zeros_left = 0;          /* nothing to stop at connect */
         while (wifi_up()) {
             teleop_cmd_t c;
@@ -159,8 +171,13 @@ static void session(void)
                 if (!moving) {
                     zeros_left--;
                 }
-                msg.linear.x = c.linear_x;
-                msg.angular.z = c.angular_z;
+                msg.twist.linear.x = c.linear_x;
+                msg.twist.angular.z = c.angular_z;
+                if (rmw_uros_epoch_synchronized()) {
+                    const int64_t ns = rmw_uros_epoch_nanos();
+                    msg.header.stamp.sec = (int32_t)(ns / 1000000000LL);
+                    msg.header.stamp.nanosec = (uint32_t)(ns % 1000000000LL);
+                }
                 if (rcl_publish(&pub, &msg, NULL) == RCL_RET_OK) {
                     s_sent++;
                 }
@@ -171,6 +188,13 @@ static void session(void)
                 if (misses >= PING_MISSES) {
                     ESP_LOGW(TAG, "agent lost");
                     break;
+                }
+                /* resync while idle, so a sync never delays a command */
+                if (++resync >= RESYNC_EVERY_S && !moving && zeros_left == 0) {
+                    resync = 0;
+                    if (rmw_uros_sync_session(TIME_SYNC_MS) != RMW_RET_OK) {
+                        ESP_LOGW(TAG, "time resync failed");
+                    }
                 }
             }
             vTaskDelayUntil(&last, pdMS_TO_TICKS(1000 / TELEOP_HZ));

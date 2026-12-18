@@ -1,7 +1,8 @@
 #pragma once
 
 /*
- * Joystick -> cmd_vel (geometry_msgs/Twist subset), sampled at TELEOP_HZ.
+ * Joystick -> cmd_vel (the Twist part of TwistStamped), sampled at TELEOP_HZ,
+ * through a progressive (expo) curve: COMMANDER_STICK_EXPO.
  * Stick up = forward (+linear.x), stick right = turn right (-angular.z),
  * ROS REP 103. Inside the joystick dead zone both are exactly 0.
  * ros_link.c publishes these to the robot.

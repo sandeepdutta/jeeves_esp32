@@ -19,7 +19,7 @@ Voice uses its own TCP connection.
 | Item | Value |
 |------|-------|
 | Transport | TCP. The Commander connects; the robot listens |
-| Robot port | **8889** (new Kconfig option, see below) |
+| Robot port | **8886** (new Kconfig option, see below) |
 | Connections | **One connection per utterance**: open on button press, close after the result |
 | Audio | PCM, signed 16-bit little-endian, mono, **16000 Hz** |
 | Byte order | Little-endian for every integer |
@@ -30,7 +30,7 @@ Voice uses its own TCP connection.
 | Option | Default | Notes |
 |--------|---------|-------|
 | `CONFIG_COMMANDER_VOICE_HOST` | `""` (empty = use `CONFIG_MICRO_ROS_AGENT_IP`) | Robot IP. The robot is normally the micro-ROS agent host too |
-| `CONFIG_COMMANDER_VOICE_PORT` | `8889` | TCP port |
+| `CONFIG_COMMANDER_VOICE_PORT` | `8886` | TCP port |
 
 On the robot's network, `sdkconfig.local` needs:
 
@@ -184,7 +184,7 @@ import struct
 import sys
 import wave
 
-PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8889
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8886
 
 
 def recv_exact(conn, n):
