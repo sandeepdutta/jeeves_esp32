@@ -17,9 +17,9 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
  * still gives full speed. With e = 0.7: 25 % stick -> 8 %, 50 % -> 24 %,
  * 75 % -> 52 %.
  */
-static float expo(int percent)
+static float expo(int percent, int expo_pc)
 {
-    const float e = CONFIG_COMMANDER_STICK_EXPO / 100.0f;
+    const float e = expo_pc / 100.0f;
     const float x = percent / 100.0f;
     return x * (1.0f - e + e * x * x);
 }
@@ -33,8 +33,8 @@ static void teleop_task(void *arg)
         joy_state_t j;
         joystick_get(&j);
         teleop_cmd_t c = {
-            .linear_x = TELEOP_MAX_LIN * expo(j.y),
-            .angular_z = -TELEOP_MAX_ANG * expo(j.x),
+            .linear_x = TELEOP_MAX_LIN * expo(j.y, CONFIG_COMMANDER_STICK_EXPO),
+            .angular_z = -TELEOP_MAX_ANG * expo(j.x, CONFIG_COMMANDER_STICK_EXPO_TURN),
         };
         portENTER_CRITICAL(&s_lock);
         c.seq = s_cmd.seq + 1;
@@ -53,8 +53,9 @@ static void teleop_task(void *arg)
 void teleop_start(void)
 {
     xTaskCreate(teleop_task, "teleop", 3072, NULL, 5, NULL);
-    ESP_LOGI(TAG, "cmd_vel preview at %d Hz, max %.2f m/s, %.2f rad/s, expo %d %% (sent by ros_link)",
-             TELEOP_HZ, TELEOP_MAX_LIN, TELEOP_MAX_ANG, CONFIG_COMMANDER_STICK_EXPO);
+    ESP_LOGI(TAG, "cmd_vel preview at %d Hz, max %.2f m/s, %.2f rad/s, expo %d %% / turn %d %% "
+             "(sent by ros_link)", TELEOP_HZ, TELEOP_MAX_LIN, TELEOP_MAX_ANG,
+             CONFIG_COMMANDER_STICK_EXPO, CONFIG_COMMANDER_STICK_EXPO_TURN);
 }
 
 void teleop_get(teleop_cmd_t *cmd)

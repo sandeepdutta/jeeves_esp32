@@ -1,7 +1,7 @@
 menu "Jeeves robot app"
 
     config COMMANDER_STICK_EXPO
-        int "Joystick expo (progressive response), %"
+        int "Joystick expo for forward/back (linear.x), %"
         range 0 100
         default 70
         help
@@ -9,6 +9,16 @@ menu "Jeeves robot app"
             control, still full speed at full stick:
             out = x * (1 - e + e * x^2). At 70: 25 % stick -> 8 %,
             50 % -> 24 %, 75 % -> 52 % of the maximum.
+
+    config COMMANDER_STICK_EXPO_TURN
+        int "Joystick expo for turning (angular.z), %"
+        range 0 100
+        default 90
+        help
+            Same curve as COMMANDER_STICK_EXPO, for turning. Higher than
+            forward/back: small turn corrections need finer control.
+            At 90: 25 % stick -> 4 %, 50 % -> 16 %, 75 % -> 45 %;
+            100 = pure cubic (50 % -> 12.5 %).
 
     config COMMANDER_CMD_VEL_FRAME
         string "frame_id for /cmd_vel (TwistStamped)"

@@ -88,7 +88,7 @@ On the first build the component manager downloads `esp_lcd_st7796`,
 The joystick drives the robot over **micro-ROS**: node `jeeves_commander`
 publishes `geometry_msgs/TwistStamped` (ROS 2 Jazzy convention; stamp = robot clock via agent time sync, frame `base_link`, `COMMANDER_CMD_VEL_FRAME`) on **`/cmd_vel`** at 20 Hz, best effort
 (stick up = forward `linear.x`, stick right = turn right, negative
-`angular.z`, ROS REP 103; 0.5 m/s and 1.5 rad/s at full stick, progressive in between: an expo curve, `COMMANDER_STICK_EXPO` 70 %, gives 24 % at half stick), **only
+`angular.z`, ROS REP 103; 0.25 m/s and 0.375 rad/s at full stick (`TELEOP_MAX_LIN` / `_ANG` in teleop.h), progressive in between: an expo curve: `COMMANDER_STICK_EXPO` 70 % for forward/back gives 24 % at half stick, `COMMANDER_STICK_EXPO_TURN` 90 % for turning gives 16 %), **only
 while the stick is pushed**. On release it sends 5 zero messages (250 ms)
 and goes quiet. The robot should stop on its own if messages stop
 mid-drive (a ~0.5 s command timeout in the base or `twist_mux`), since a
