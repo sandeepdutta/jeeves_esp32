@@ -92,10 +92,11 @@ publishes `geometry_msgs/TwistStamped` (ROS 2 Jazzy convention; stamp = robot cl
 while the stick is pushed**. On release it sends 5 zero messages (250 ms)
 and goes quiet. The robot should stop on its own if messages stop
 mid-drive (a ~0.5 s command timeout in the base or `twist_mux`), since a
-Wi-Fi drop means the zeros never arrive. The screen shows the HR logo, the
-values being sent (with centre bars), the link state (waiting for Wi-Fi / discovering agent /
-connected to ip:port with a message count), voice status, the Wi-Fi signal
-icon with the IP, and the battery.
+Wi-Fi drop means the zeros never arrive. The screen shows the
+values being sent (with centre bars, left), the link state (waiting for Wi-Fi / discovering agent /
+connected with the agent IP) in the top bar, voice status (right), the
+Wi-Fi signal icon with the IP and the battery in the top bar, and **Home**,
+**Locations** and **Status** buttons along the bottom (no actions yet).
 
 ### Voice (push-to-talk)
 

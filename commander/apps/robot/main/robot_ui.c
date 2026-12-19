@@ -1,13 +1,14 @@
 /*
  * Robot control screen (480x320 landscape):
- *   top bar   : title, robot link + Wi-Fi status, battery (top right)
- *   left      : joystick pad
- *   right     : cmd_vel being commanded, voice status
- *   bottom    : hold-to-switch to the test & bring-up app
+ *   top bar   : title, micro-ROS link, Wi-Fi signal + IP, battery (top right)
+ *   left      : cmd_vel being commanded
+ *   right     : voice status, hold-to-switch to the test app
+ *   bottom    : Home / Locations / Status buttons
  */
 #include "robot_ui.h"
 
 #include <stdio.h>
+#include "esp_log.h"
 #include "appswitch.h"
 #include "battery_indicator.h"
 #include "buttons.h"
@@ -19,10 +20,9 @@
 #include "voice.h"
 #include "wifi.h"
 #include "wifi_icon.h"
-#include "logo.h"
 
-#define BAR_H    44
-#define LOGO_SCALE 0.375f       /* 91 x 100 px */
+#define BAR_H    34
+#define NAV_H    56             /* bottom button row */
 
 static lv_obj_t *s_wifi_icon;
 static lv_obj_t *s_lin, *s_ang, *s_link, *s_wifi, *s_lin_bar, *s_ang_bar, *s_voice, *s_level;
@@ -40,21 +40,21 @@ static void timer_cb(lv_timer_t *t)
     lv_bar_set_value(s_lin_bar, (int)(c.linear_x * 100 / TELEOP_MAX_LIN), LV_ANIM_OFF);
     lv_bar_set_value(s_ang_bar, (int)(-c.angular_z * 100 / TELEOP_MAX_ANG), LV_ANIM_OFF);
 
-    char agent[64];
-    ros_link_agent(agent, sizeof(agent));
+    /* micro-ROS link, compact, in the top bar: green connected, red not */
+    char ip[40];
     switch (ros_link_state()) {
     case ROS_LINK_CONNECTED:
-        lv_label_set_text_fmt(s_link, LV_SYMBOL_OK " Robot link: %s, %lu sent",
-                              agent, (unsigned long)ros_link_sent());
-        lv_obj_set_style_text_color(s_link, lv_palette_main(LV_PALETTE_GREEN), 0);
+        ros_link_agent_ip(ip, sizeof(ip));
+        lv_label_set_text_fmt(s_link, LV_SYMBOL_OK " ROS %s", ip);
+        lv_obj_set_style_text_color(s_link, lv_palette_lighten(LV_PALETTE_GREEN, 1), 0);
         break;
     case ROS_LINK_SEARCHING:
-        lv_label_set_text(s_link, LV_SYMBOL_REFRESH " Discovering micro-ROS agent...");
-        lv_obj_set_style_text_color(s_link, lv_palette_main(LV_PALETTE_ORANGE), 0);
+        lv_label_set_text(s_link, LV_SYMBOL_REFRESH " ROS searching");
+        lv_obj_set_style_text_color(s_link, lv_palette_main(LV_PALETTE_RED), 0);
         break;
     default:
-        lv_label_set_text(s_link, LV_SYMBOL_WARNING " Robot link: waiting for Wi-Fi");
-        lv_obj_set_style_text_color(s_link, lv_palette_main(LV_PALETTE_ORANGE), 0);
+        lv_label_set_text(s_link, LV_SYMBOL_CLOSE " ROS");
+        lv_obj_set_style_text_color(s_link, lv_palette_main(LV_PALETTE_RED), 0);
         break;
     }
 
@@ -121,6 +121,23 @@ static void test_app_cb(lv_event_t *e)
     appswitch_to(APP_BRINGUP);
 }
 
+/* Bottom buttons: no screens behind them yet, so only highlight the
+ * one pressed. */
+static const char *const NAV_TEXT[] = {
+    LV_SYMBOL_HOME " Home", LV_SYMBOL_GPS " Locations", LV_SYMBOL_LIST " Status",
+};
+#define NAV_N (int)(sizeof(NAV_TEXT) / sizeof(NAV_TEXT[0]))
+static lv_obj_t *s_nav[NAV_N];
+
+static void nav_cb(lv_event_t *e)
+{
+    const int idx = (int)(intptr_t)lv_event_get_user_data(e);
+    for (int i = 0; i < NAV_N; i++) {
+        lv_obj_set_state(s_nav[i], LV_STATE_CHECKED, i == idx);
+    }
+    ESP_LOGI("robot_ui", "button: %s", NAV_TEXT[idx] + 4);   /* skip the symbol */
+}
+
 static lv_obj_t *label(lv_obj_t *parent, const char *text)
 {
     lv_obj_t *l = lv_label_create(parent);
@@ -156,6 +173,7 @@ void robot_ui_create(void)
     lv_obj_t *title = label(bar, "Jeeves");
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
     lv_obj_set_style_text_color(title, lv_color_white(), 0);
+    s_link = label(bar, "");                      /* micro-ROS link */
     lv_obj_t *net = lv_obj_create(bar);           /* signal icon + IP */
     lv_obj_remove_style_all(net);
     lv_obj_set_size(net, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -167,17 +185,28 @@ void robot_ui_create(void)
     lv_obj_set_style_text_color(s_wifi, lv_color_white(), 0);
     battery_indicator_create(BAR_H);
 
-    /* ---- body: logo top left, status right ---- */
+    /* ---- body: cmd_vel left, link + voice right ---- */
     lv_obj_t *body = lv_obj_create(scr);
     lv_obj_remove_style_all(body);
-    lv_obj_set_size(body, LV_PCT(100), 320 - BAR_H);
+    lv_obj_set_size(body, LV_PCT(100), 320 - BAR_H - NAV_H);
     lv_obj_align(body, LV_ALIGN_TOP_LEFT, 0, BAR_H);
     lv_obj_set_style_pad_all(body, 10, 0);
-    lv_obj_set_style_pad_column(body, 12, 0);
+    lv_obj_set_style_pad_column(body, 16, 0);
     lv_obj_set_flex_flow(body, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);  /* logo at the top */
 
-    logo_create(body, LOGO_SCALE);
+    lv_obj_t *left = lv_obj_create(body);
+    lv_obj_remove_style_all(left);
+    lv_obj_set_height(left, LV_PCT(100));
+    lv_obj_set_flex_grow(left, 1);
+    lv_obj_set_flex_flow(left, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(left, 6, 0);
+
+    lv_obj_t *h = label(left, "cmd_vel");
+    lv_obj_set_style_text_font(h, &lv_font_montserrat_20, 0);
+    s_lin = label(left, "");
+    s_lin_bar = centre_bar(left);
+    s_ang = label(left, "");
+    s_ang_bar = centre_bar(left);
 
     lv_obj_t *col = lv_obj_create(body);
     lv_obj_remove_style_all(col);
@@ -186,15 +215,6 @@ void robot_ui_create(void)
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(col, 6, 0);
 
-    lv_obj_t *h = label(col, "cmd_vel");
-    lv_obj_set_style_text_font(h, &lv_font_montserrat_20, 0);
-    s_lin = label(col, "");
-    s_lin_bar = centre_bar(col);
-    s_ang = label(col, "");
-    s_ang_bar = centre_bar(col);
-    s_link = label(col, "");
-    lv_label_set_long_mode(s_link, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_width(s_link, LV_PCT(100));
     s_voice = label(col, "");
     lv_label_set_long_mode(s_voice, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_width(s_voice, LV_PCT(100));
@@ -214,11 +234,33 @@ void robot_ui_create(void)
     lv_obj_set_style_bg_color(btn, lv_palette_main(LV_PALETTE_GREY), 0);
     lv_obj_add_event_cb(btn, test_app_cb, LV_EVENT_LONG_PRESSED, NULL);
     lv_obj_t *bl = lv_label_create(btn);
-    lv_label_set_text(bl, LV_SYMBOL_SETTINGS " Hold: test & bring-up app");
+    lv_label_set_text(bl, LV_SYMBOL_SETTINGS " Hold: test app");
     lv_obj_center(bl);
     if (!appswitch_available(APP_BRINGUP)) {
         lv_obj_add_state(btn, LV_STATE_DISABLED);
         lv_label_set_text(bl, "Test app not flashed");
+    }
+
+    /* ---- bottom: Home / Locations / Status ---- */
+    lv_obj_t *nav = lv_obj_create(scr);
+    lv_obj_remove_style_all(nav);
+    lv_obj_set_size(nav, LV_PCT(100), NAV_H);
+    lv_obj_align(nav, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    lv_obj_set_style_pad_hor(nav, 10, 0);
+    lv_obj_set_style_pad_bottom(nav, 8, 0);
+    lv_obj_set_style_pad_column(nav, 10, 0);
+    lv_obj_set_flex_flow(nav, LV_FLEX_FLOW_ROW);
+    for (int i = 0; i < NAV_N; i++) {
+        lv_obj_t *b = lv_button_create(nav);
+        lv_obj_set_height(b, LV_PCT(100));
+        lv_obj_set_flex_grow(b, 1);
+        lv_obj_set_style_bg_color(b, lv_palette_darken(LV_PALETTE_BLUE_GREY, 1), 0);
+        lv_obj_set_style_bg_color(b, lv_palette_main(LV_PALETTE_BLUE), LV_STATE_CHECKED);
+        lv_obj_add_event_cb(b, nav_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_t *t = lv_label_create(b);
+        lv_label_set_text(t, NAV_TEXT[i]);
+        lv_obj_center(t);
+        s_nav[i] = b;
     }
 
     timer_cb(NULL);
