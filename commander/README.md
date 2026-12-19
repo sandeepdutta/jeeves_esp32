@@ -96,7 +96,39 @@ Wi-Fi drop means the zeros never arrive. The screen shows the
 values being sent (with centre bars, left), the link state (waiting for Wi-Fi / discovering agent /
 connected with the agent IP) in the top bar, voice status (right), the
 Wi-Fi signal icon with the IP and the battery in the top bar, and **Home**,
-**Locations** and **Status** buttons along the bottom (no actions yet).
+**Locations** and **Status** buttons along the bottom that switch pages.
+
+### Status and Locations pages
+
+Agreed with the robot side (jeeves_diagnostics and the jeeves_gui
+web_server); the Commander uses 2 of its 4 micro-ROS publishers and 3 of
+its 4 subscriptions.
+
+- **Status:** the robot's 8 status lights, the same as its web GUI, in
+  the same order (Camera Back, Camera Front, Localization, Wheels, ToF
+  Sensors, Battery, YOLO, Navigation). From `/jeeves_diagnostics/led_set`
+  (`jeeves_msgs/LedSetMsg`, one message per light on change, all 8 again
+  when a subscriber joins). Green / yellow / red as the GUI; grey while
+  the link is down.
+- **Locations:** the robot's saved places, 4 per page, with previous /
+  next and "Page 1 of 3 - 11 places". From `/jeeves_gui/locations`
+  (`std_msgs/String`, names joined by newlines, on change and every 2 s).
+  A press publishes `go <name>` on `/jeeves_gui/command`, which runs the
+  same code as the web GUI's location button; **Cancel** publishes
+  `cancel`. The header shows the GUI status line from `/jeeves_gui/status`;
+  the button of the place being driven to is blue, and Cancel is green
+  while a task runs.
+- **Task tones:** when that status line changes from running
+  (`Going to …`, `Follow me: …`, `Task in progress`) to a result:
+  `Task succeeded` plays the success tone, `Task aborted` the failure
+  tone, `Follow me ended: …` a neutral two-note tone, `Task cancelled`
+  nothing. Results seen at connect or in the 2 s resend stay silent.
+  Covers Commander, web GUI and voice tasks alike.
+- **Memory:** the robot app runs with about 30 kB of free heap. Pages
+  only redraw widgets whose value changed, the LVGL buffers are 20 lines,
+  the Wi-Fi buffers are trimmed (sdkconfig.defaults), and the app logs
+  free heap and task stacks every 10 s. Running short showed up as a
+  garbled screen, a lost agent and WPA3 logins failing (reason 202).
 
 ### Voice (push-to-talk)
 

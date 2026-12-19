@@ -31,7 +31,10 @@ static const char *TAG = "display";
 #define LCD_INVERT false
 #endif
 
-#define LVGL_BUF_LINES   40     /* 320 * 40 * 2 B = 25.6 kB per buffer, x2 */
+/* 320 * 20 * 2 B = 12.8 kB per buffer, x2. Was 40 lines: LVGL shares the
+ * heap with Wi-Fi and micro-ROS, and drawing the robot app's Status page
+ * then ran it dry (garbled screen, agent link lost). */
+#define LVGL_BUF_LINES   20
 #define BL_LEDC_TIMER    LEDC_TIMER_0
 #define BL_LEDC_CHANNEL  LEDC_CHANNEL_0
 #define BL_LEDC_RES      LEDC_TIMER_10_BIT

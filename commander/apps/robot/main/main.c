@@ -7,7 +7,10 @@
 #include "appswitch.h"
 #include "board.h"
 #include "driver/gpio.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "jeeves_board.h"
 #include "power.h"
 #include "robot_ui.h"
@@ -44,4 +47,22 @@ void app_main(void)
     teleop_start();
     ros_link_start();
     voice_start();
+
+    /* Heap watch: LVGL draws from the same heap as Wi-Fi and micro-ROS. */
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(10000));
+        ESP_LOGI(TAG, "heap: free %u, lowest %u, largest block %u bytes",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+        /* Unused stack of the big tasks, to size them. */
+        static const char *const TASKS[] = { "ros_link", "taskLVGL", "voice", "audio", "mic" };
+        for (size_t i = 0; i < sizeof(TASKS) / sizeof(TASKS[0]); i++) {
+            TaskHandle_t h = xTaskGetHandle(TASKS[i]);
+            if (h) {
+                ESP_LOGI(TAG, "  stack unused: %-8s %u bytes", TASKS[i],
+                         (unsigned)uxTaskGetStackHighWaterMark(h));
+            }
+        }
+    }
 }

@@ -1,0 +1,41 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/*
+ * The robot's saved locations, for the Locations page. Agreed with the
+ * robot side (jeeves_gui web_server), all std_msgs/String:
+ *   /jeeves_gui/locations  robot -> us: names joined by "\n", web GUI order,
+ *                          sent on change and every 2 s
+ *   /jeeves_gui/status     robot -> us: the web GUI status line ("Going to
+ *                          desk left", "Task succeeded", ...), same timing
+ *   /jeeves_gui/command    us -> robot: "go <name>" (a GUI location button)
+ *                          or "cancel" (the GUI Cancel button)
+ * Thread-safe.
+ */
+
+#define ROBOT_LOC_MAX     24    /* names kept; the page shows 6 at a time */
+#define ROBOT_LOC_NAME    24    /* incl. NUL */
+#define ROBOT_LOC_STATUS  96    /* incl. NUL */
+#define ROBOT_LOC_CMD     (ROBOT_LOC_NAME + 4)
+
+typedef struct {
+    int n;                                  /* names shown (<= ROBOT_LOC_MAX) */
+    int total;                              /* names the robot sent */
+    char name[ROBOT_LOC_MAX][ROBOT_LOC_NAME];
+    char status[ROBOT_LOC_STATUS];          /* "" = none received */
+    uint32_t version;                       /* bumps when the names change */
+} robot_locations_t;
+
+/* From ros_link. */
+void robot_locations_set_list(const char *text, int len);   /* "\n"-separated */
+void robot_locations_set_status(const char *text, int len);
+void robot_locations_clear(void);                           /* link lost */
+void robot_locations_get(robot_locations_t *out);
+
+/* From the UI. */
+void robot_locations_go(int i);
+void robot_locations_cancel(void);
+/* From ros_link: the pending command ("go <name>" / "cancel"), if any. */
+bool robot_locations_take_command(char *cmd, int len);

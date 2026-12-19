@@ -4,10 +4,17 @@
  *   left      : cmd_vel being commanded
  *   right     : voice status, hold-to-switch to the test app
  *   bottom    : Home / Locations / Status buttons
+ * Locations and Status swap the body for the robot's saved locations or
+ * its status lights (the same ones as its web GUI); Home brings the
+ * control body back.
  */
 #include "robot_ui.h"
 
 #include <stdio.h>
+#include <string.h>
+#include <strings.h>
+#include "robot_locations.h"
+#include "robot_status.h"
 #include "esp_log.h"
 #include "appswitch.h"
 #include "battery_indicator.h"
@@ -27,16 +34,187 @@
 static lv_obj_t *s_wifi_icon;
 static lv_obj_t *s_lin, *s_ang, *s_link, *s_wifi, *s_lin_bar, *s_ang_bar, *s_voice, *s_level;
 
+/* Pages that share the space between the top bar and the buttons. */
+static lv_obj_t *s_home, *s_status, *s_locs;
+enum { NAV_HOME, NAV_LOCATIONS, NAV_STATUS };
+static int s_page = NAV_HOME;
+
+/* Locations page: LOC_PER_PAGE buttons (2 columns x 2 rows) with
+ * previous / next and a "page 1 of 2" line when there are more. */
+#define LOC_PER_PAGE 4
+static lv_obj_t *s_loc_note, *s_loc_cancel, *s_loc_btn[LOC_PER_PAGE], *s_loc_lbl[LOC_PER_PAGE];
+static lv_obj_t *s_loc_prev, *s_loc_next, *s_loc_pages;
+static uint32_t s_loc_version = UINT32_MAX;
+static int s_loc_page, s_loc_shown_page = -1;
+
+static lv_obj_t *label(lv_obj_t *parent, const char *text);
+
+/* The pages refresh every 50 ms. Only touch a widget when its value really
+ * changes: setting a colour or text always redraws it, and steady redraws
+ * keep the 40 MHz display bus busy. Its harmonics (60 x 40 MHz = 2.4 GHz)
+ * then sit right on Wi-Fi, next to the antenna, and the link drops. */
+static void set_text(lv_obj_t *l, const char *text)
+{
+    if (strcmp(lv_label_get_text(l), text) != 0) {
+        lv_label_set_text(l, text);
+    }
+}
+
+static void set_bg(lv_obj_t *o, lv_color_t c)
+{
+    if (!lv_color_eq(lv_obj_get_style_bg_color(o, LV_PART_MAIN), c)) {
+        lv_obj_set_style_bg_color(o, c, 0);
+    }
+}
+
+static void set_text_color(lv_obj_t *o, lv_color_t c)
+{
+    if (!lv_color_eq(lv_obj_get_style_text_color(o, LV_PART_MAIN), c)) {
+        lv_obj_set_style_text_color(o, c, 0);
+    }
+}
+
+/* Status page: a big dot + label per light, 2 columns x 4 rows, same
+ * order and colours as the robot's web GUI. */
+static lv_obj_t *s_st_note, *s_st_dot[ROBOT_STATUS_N];
+
+static lv_color_t level_color(robot_status_level_t l)
+{
+    switch (l) {
+    case ROBOT_STATUS_OK:    return lv_palette_main(LV_PALETTE_GREEN);
+    case ROBOT_STATUS_WARN:  return lv_palette_main(LV_PALETTE_YELLOW);
+    case ROBOT_STATUS_ERROR: return lv_palette_main(LV_PALETTE_RED);
+    case ROBOT_STATUS_OFF:   return lv_palette_darken(LV_PALETTE_GREY, 3);
+    default:                 return lv_palette_main(LV_PALETTE_GREY);
+    }
+}
+
+static void status_update(void)
+{
+    robot_status_t st;
+    robot_status_get(&st);
+    const bool up = ros_link_state() == ROS_LINK_CONNECTED;
+    bool any = false;
+    for (int i = 0; i < ROBOT_STATUS_N; i++) {
+        const robot_status_level_t l = up ? st.level[i] : ROBOT_STATUS_UNKNOWN;
+        any |= l != ROBOT_STATUS_UNKNOWN;
+        set_bg(s_st_dot[i], level_color(l));
+    }
+    if (!up) {
+        set_text(s_st_note, "robot not connected");
+    } else if (!any) {
+        set_text(s_st_note, "waiting for the robot");
+    } else {
+        set_text(s_st_note, "");
+    }
+}
+
+/* The robot's status line says "Going to <name>" while a location task
+ * runs (names are lower-case on both sides). */
+static bool going_to(const char *status, const char *name)
+{
+    static const char PREFIX[] = "Going to ";
+    return strncmp(status, PREFIX, sizeof(PREFIX) - 1) == 0 &&
+           strcasecmp(status + sizeof(PREFIX) - 1, name) == 0;
+}
+
+static bool task_running(const char *status)
+{
+    return strncmp(status, "Going to ", 9) == 0 || strcmp(status, "Task in progress") == 0 ||
+           strncmp(status, "Follow me", 9) == 0;
+}
+
+static void locations_update(void)
+{
+    static robot_locations_t loc;           /* ~700 bytes: off the LVGL task stack */
+    robot_locations_get(&loc);
+    const int pages = loc.n > 0 ? (loc.n + LOC_PER_PAGE - 1) / LOC_PER_PAGE : 1;
+    if (s_loc_page >= pages) {
+        s_loc_page = pages - 1;
+    }
+    const int first = s_loc_page * LOC_PER_PAGE;
+    if (loc.version != s_loc_version || s_loc_page != s_loc_shown_page) {   /* relabel */
+        s_loc_version = loc.version;
+        s_loc_shown_page = s_loc_page;
+        for (int k = 0; k < LOC_PER_PAGE; k++) {
+            const int i = first + k;
+            lv_obj_set_hidden(s_loc_btn[k], i >= loc.n);
+            if (i < loc.n) {
+                set_text(s_loc_lbl[k], loc.name[i]);
+            }
+        }
+        /* More than one page: show where we are and that there is more. */
+        lv_obj_set_hidden(s_loc_prev, pages < 2);
+        lv_obj_set_hidden(s_loc_next, pages < 2);
+        lv_obj_set_state(s_loc_prev, LV_STATE_DISABLED, s_loc_page == 0);
+        lv_obj_set_state(s_loc_next, LV_STATE_DISABLED, s_loc_page >= pages - 1);
+        char buf[48];
+        if (pages > 1) {
+            snprintf(buf, sizeof(buf), "Page %d of %d  -  %d places", s_loc_page + 1, pages, loc.n);
+        } else {
+            snprintf(buf, sizeof(buf), loc.n == 1 ? "%d place" : "%d places", loc.n);
+        }
+        set_text(s_loc_pages, loc.n > 0 ? buf : "");
+    }
+    const bool up = ros_link_state() == ROS_LINK_CONNECTED;
+    for (int k = 0; k < LOC_PER_PAGE && first + k < loc.n; k++) {
+        lv_obj_set_state(s_loc_btn[k], LV_STATE_DISABLED, !up);
+        lv_obj_set_state(s_loc_btn[k], LV_STATE_CHECKED, up && going_to(loc.status, loc.name[first + k]));
+    }
+    /* Cancel: green while a task runs, red when idle, like the web GUI. */
+    const bool running = up && task_running(loc.status);
+    lv_obj_set_state(s_loc_cancel, LV_STATE_DISABLED, !up);
+    set_bg(s_loc_cancel, lv_palette_main(running ? LV_PALETTE_GREEN : LV_PALETTE_RED));
+
+    if (!up) {
+        set_text(s_loc_note, "robot not connected");
+    } else if (loc.n == 0) {
+        set_text(s_loc_note, "waiting for the robot");
+    } else if (loc.status[0]) {
+        set_text(s_loc_note, loc.status);
+    } else {
+        set_text(s_loc_note, "");
+    }
+}
+
+static void loc_cb(lv_event_t *e)
+{
+    const int i = s_loc_page * LOC_PER_PAGE + (int)(intptr_t)lv_event_get_user_data(e);
+    robot_locations_go(i);
+    ESP_LOGI("robot_ui", "location %d pressed", i);
+}
+
+static void loc_page_cb(lv_event_t *e)
+{
+    s_loc_page += (int)(intptr_t)lv_event_get_user_data(e);
+    if (s_loc_page < 0) {
+        s_loc_page = 0;
+    }
+    locations_update();                     /* clamps to the last page */
+}
+
+static void cancel_cb(lv_event_t *e)
+{
+    (void)e;
+    robot_locations_cancel();
+    ESP_LOGI("robot_ui", "cancel pressed");
+}
+
 static void timer_cb(lv_timer_t *t)
 {
     (void)t;
+    if (s_page == NAV_STATUS) {
+        status_update();
+    } else if (s_page == NAV_LOCATIONS) {
+        locations_update();
+    }
     teleop_cmd_t c;
     teleop_get(&c);
     char buf[48];
     snprintf(buf, sizeof(buf), "linear.x   %+.2f m/s", c.linear_x);
-    lv_label_set_text(s_lin, buf);
+    set_text(s_lin, buf);
     snprintf(buf, sizeof(buf), "angular.z  %+.2f rad/s", c.angular_z);
-    lv_label_set_text(s_ang, buf);
+    set_text(s_ang, buf);
     lv_bar_set_value(s_lin_bar, (int)(c.linear_x * 100 / TELEOP_MAX_LIN), LV_ANIM_OFF);
     lv_bar_set_value(s_ang_bar, (int)(-c.angular_z * 100 / TELEOP_MAX_ANG), LV_ANIM_OFF);
 
@@ -45,16 +223,17 @@ static void timer_cb(lv_timer_t *t)
     switch (ros_link_state()) {
     case ROS_LINK_CONNECTED:
         ros_link_agent_ip(ip, sizeof(ip));
-        lv_label_set_text_fmt(s_link, LV_SYMBOL_OK " ROS %s", ip);
-        lv_obj_set_style_text_color(s_link, lv_palette_lighten(LV_PALETTE_GREEN, 1), 0);
+        snprintf(buf, sizeof(buf), LV_SYMBOL_OK " ROS %s", ip);
+        set_text(s_link, buf);
+        set_text_color(s_link, lv_palette_lighten(LV_PALETTE_GREEN, 1));
         break;
     case ROS_LINK_SEARCHING:
-        lv_label_set_text(s_link, LV_SYMBOL_REFRESH " ROS searching");
-        lv_obj_set_style_text_color(s_link, lv_palette_main(LV_PALETTE_RED), 0);
+        set_text(s_link, LV_SYMBOL_REFRESH " ROS searching");
+        set_text_color(s_link, lv_palette_main(LV_PALETTE_RED));
         break;
     default:
-        lv_label_set_text(s_link, LV_SYMBOL_CLOSE " ROS");
-        lv_obj_set_style_text_color(s_link, lv_palette_main(LV_PALETTE_RED), 0);
+        set_text(s_link, LV_SYMBOL_CLOSE " ROS");
+        set_text_color(s_link, lv_palette_main(LV_PALETTE_RED));
         break;
     }
 
@@ -62,13 +241,15 @@ static void timer_cb(lv_timer_t *t)
     voice_get(&v);
     lv_palette_t vc = LV_PALETTE_GREY;
     bool show_level = false;
+    static char vt[320];        /* "heard" + reply, off the stack */
     switch (v.state) {
     case VOICE_IDLE:
-        lv_label_set_text(s_voice, LV_SYMBOL_AUDIO " Hold the top button to talk");
+        set_text(s_voice, LV_SYMBOL_AUDIO " Hold the top button to talk");
         break;
     case VOICE_LISTENING: {
-        lv_label_set_text_fmt(s_voice, LV_SYMBOL_AUDIO " Listening  %lu.%lu s",
+        snprintf(vt, sizeof(vt), LV_SYMBOL_AUDIO " Listening  %lu.%lu s",
                               (unsigned long)(v.ms / 1000), (unsigned long)(v.ms % 1000 / 100));
+        set_text(s_voice, vt);
         vc = LV_PALETTE_RED;
         show_level = true;
         mic_status_t m;
@@ -79,39 +260,42 @@ static void timer_cb(lv_timer_t *t)
         break;
     }
     case VOICE_THINKING:
-        lv_label_set_text(s_voice, LV_SYMBOL_AUDIO " Thinking...");
+        set_text(s_voice, LV_SYMBOL_AUDIO " Thinking...");
         vc = LV_PALETTE_BLUE;
         break;
     case VOICE_RESULT:
         if (v.status == 2) {
-            lv_label_set_text(s_voice, LV_SYMBOL_AUDIO " Didn't catch that");
+            set_text(s_voice, LV_SYMBOL_AUDIO " Didn't catch that");
             vc = LV_PALETTE_ORANGE;
         } else if (v.status == 3) {
-            lv_label_set_text_fmt(s_voice, LV_SYMBOL_WARNING " %s", v.reply);
+            snprintf(vt, sizeof(vt), LV_SYMBOL_WARNING " %s", v.reply);
+            set_text(s_voice, vt);
             vc = LV_PALETTE_ORANGE;
         } else {
-            lv_label_set_text_fmt(s_voice, "\"%s\"\n%s %s", v.heard,
+            snprintf(vt, sizeof(vt), "\"%s\"\n%s %s", v.heard,
                                   v.status == 0 ? LV_SYMBOL_OK : LV_SYMBOL_CLOSE, v.reply);
+            set_text(s_voice, vt);
             vc = v.status == 0 ? LV_PALETTE_GREEN : LV_PALETTE_ORANGE;
         }
         break;
     case VOICE_ERROR:
-        lv_label_set_text_fmt(s_voice, LV_SYMBOL_WARNING " %s", v.reply);
+        snprintf(vt, sizeof(vt), LV_SYMBOL_WARNING " %s", v.reply);
+        set_text(s_voice, vt);
         vc = LV_PALETTE_ORANGE;
         break;
     }
-    lv_obj_set_style_text_color(s_voice, lv_palette_main(vc), 0);
+    set_text_color(s_voice, lv_palette_main(vc));
     lv_obj_set_hidden(s_level, !show_level);
 
     wifi_status_t w;
     wifi_get_status(&w);
     wifi_icon_set(s_wifi_icon, w.connected, w.rssi);
     if (!w.configured) {
-        lv_label_set_text(s_wifi, "not configured");
+        set_text(s_wifi, "not configured");
     } else if (w.connected) {
-        lv_label_set_text(s_wifi, w.ip);
+        set_text(s_wifi, w.ip);
     } else {
-        lv_label_set_text(s_wifi, "connecting...");
+        set_text(s_wifi, "connecting...");
     }
 }
 
@@ -121,8 +305,7 @@ static void test_app_cb(lv_event_t *e)
     appswitch_to(APP_BRINGUP);
 }
 
-/* Bottom buttons: no screens behind them yet, so only highlight the
- * one pressed. */
+/* Bottom buttons: one page each. */
 static const char *const NAV_TEXT[] = {
     LV_SYMBOL_HOME " Home", LV_SYMBOL_GPS " Locations", LV_SYMBOL_LIST " Status",
 };
@@ -135,7 +318,138 @@ static void nav_cb(lv_event_t *e)
     for (int i = 0; i < NAV_N; i++) {
         lv_obj_set_state(s_nav[i], LV_STATE_CHECKED, i == idx);
     }
+    s_page = idx;
+    lv_obj_set_hidden(s_home, idx != NAV_HOME);
+    lv_obj_set_hidden(s_locs, idx != NAV_LOCATIONS);
+    lv_obj_set_hidden(s_status, idx != NAV_STATUS);
+    if (idx == NAV_STATUS) {
+        status_update();
+    } else if (idx == NAV_LOCATIONS) {
+        locations_update();
+    }
     ESP_LOGI("robot_ui", "button: %s", NAV_TEXT[idx] + 4);   /* skip the symbol */
+}
+
+/* A page in the same place and size as the home body: a full-width
+ * title + note line, then items wrapping in rows. Starts hidden. */
+static lv_obj_t *page_create(lv_obj_t *scr, const char *title, lv_obj_t **note)
+{
+    lv_obj_t *p = lv_obj_create(scr);
+    lv_obj_remove_style_all(p);
+    lv_obj_set_size(p, LV_PCT(100), 320 - BAR_H - NAV_H);
+    lv_obj_align(p, LV_ALIGN_TOP_LEFT, 0, BAR_H);
+    lv_obj_set_style_pad_hor(p, 14, 0);
+    lv_obj_set_style_pad_top(p, 8, 0);
+    lv_obj_set_style_pad_row(p, 6, 0);
+    lv_obj_set_style_pad_column(p, 14, 0);
+    lv_obj_set_flex_flow(p, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_scrollable(p, false);
+
+    lv_obj_t *head = lv_obj_create(p);
+    lv_obj_remove_style_all(head);
+    lv_obj_set_size(head, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(head, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_t *t = label(head, title);
+    lv_obj_set_style_text_font(t, &lv_font_montserrat_20, 0);
+    *note = label(head, "");
+    lv_obj_set_style_text_color(*note, lv_palette_main(LV_PALETTE_ORANGE), 0);
+    lv_obj_set_hidden(p, true);
+    return p;
+}
+
+/* Locations page: 2 x 2 buttons, filled across then down, and a footer
+ * with previous / next and "Page 1 of 2 - 11 places". */
+static lv_obj_t *page_button(lv_obj_t *parent, const char *text, int delta)
+{
+    lv_obj_t *b = lv_button_create(parent);
+    lv_obj_set_size(b, 84, 40);
+    lv_obj_set_style_pad_ver(b, 0, 0);
+    lv_obj_set_style_bg_color(b, lv_palette_main(LV_PALETTE_BLUE), 0);
+    lv_obj_add_event_cb(b, loc_page_cb, LV_EVENT_CLICKED, (void *)(intptr_t)delta);
+    lv_obj_t *l = lv_label_create(b);
+    lv_label_set_text(l, text);
+    lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
+    lv_obj_center(l);
+    return b;
+}
+
+static void locations_page_create(lv_obj_t *scr)
+{
+    s_locs = page_create(scr, "Locations", &s_loc_note);
+    lv_obj_set_style_pad_row(s_locs, 6, 0);
+    /* Header: title, robot status line (shrinks, cut with ...), Cancel. */
+    lv_obj_t *head = lv_obj_get_child(s_locs, 0);
+    lv_obj_set_style_pad_column(head, 8, 0);
+    lv_obj_set_flex_grow(s_loc_note, 1);
+    lv_label_set_long_mode(s_loc_note, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_align(s_loc_note, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(s_loc_note, lv_color_white(), 0);
+    s_loc_cancel = lv_button_create(head);
+    lv_obj_set_size(s_loc_cancel, LV_SIZE_CONTENT, 34);
+    lv_obj_set_style_pad_ver(s_loc_cancel, 0, 0);
+    lv_obj_set_style_pad_hor(s_loc_cancel, 16, 0);
+    lv_obj_add_event_cb(s_loc_cancel, cancel_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *cl = lv_label_create(s_loc_cancel);
+    lv_label_set_text(cl, LV_SYMBOL_STOP " Cancel");
+    lv_obj_set_style_text_font(cl, &lv_font_montserrat_20, 0);
+    lv_obj_center(cl);
+    for (int k = 0; k < LOC_PER_PAGE; k++) {
+        lv_obj_t *b = lv_button_create(s_locs);
+        lv_obj_set_size(b, LV_PCT(48), 60);
+        lv_obj_set_style_pad_ver(b, 0, 0);
+        lv_obj_set_style_bg_color(b, lv_palette_darken(LV_PALETTE_BLUE_GREY, 1), 0);
+        lv_obj_set_style_bg_color(b, lv_palette_main(LV_PALETTE_BLUE), LV_STATE_CHECKED);
+        lv_obj_add_event_cb(b, loc_cb, LV_EVENT_CLICKED, (void *)(intptr_t)k);
+        lv_obj_t *l = lv_label_create(b);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_width(l, LV_PCT(100));
+        lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_center(l);
+        lv_obj_set_hidden(b, true);
+        s_loc_btn[k] = b;
+        s_loc_lbl[k] = l;
+    }
+
+    lv_obj_t *foot = lv_obj_create(s_locs);
+    lv_obj_remove_style_all(foot);
+    lv_obj_set_size(foot, LV_PCT(100), 40);
+    lv_obj_set_flex_flow(foot, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(foot, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    s_loc_prev = page_button(foot, LV_SYMBOL_LEFT, -1);
+    s_loc_pages = label(foot, "");
+    lv_obj_set_style_text_color(s_loc_pages, lv_palette_lighten(LV_PALETTE_GREY, 1), 0);
+    s_loc_next = page_button(foot, LV_SYMBOL_RIGHT, +1);
+    lv_obj_set_state(s_loc_next, LV_STATE_DISABLED, true);
+    lv_obj_set_hidden(s_loc_prev, true);
+    lv_obj_set_hidden(s_loc_next, true);
+}
+
+/* Status page. */
+static void status_page_create(lv_obj_t *scr)
+{
+    s_status = page_create(scr, "Robot status", &s_st_note);
+
+    /* Column-major, so the order reads down the left column first. */
+    static const int ORDER[ROBOT_STATUS_N] = { 0, 4, 1, 5, 2, 6, 3, 7 };
+    for (int k = 0; k < ROBOT_STATUS_N; k++) {
+        const int i = ORDER[k];
+        lv_obj_t *row = lv_obj_create(s_status);
+        lv_obj_remove_style_all(row);
+        lv_obj_set_size(row, LV_PCT(47), 34);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(row, 10, 0);
+        lv_obj_t *dot = lv_obj_create(row);
+        lv_obj_remove_style_all(dot);
+        lv_obj_set_size(dot, 24, 24);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+        s_st_dot[i] = dot;
+        lv_obj_t *l = label(row, robot_status_name(i));
+        lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
+    }
 }
 
 static lv_obj_t *label(lv_obj_t *parent, const char *text)
@@ -187,6 +501,7 @@ void robot_ui_create(void)
 
     /* ---- body: cmd_vel left, link + voice right ---- */
     lv_obj_t *body = lv_obj_create(scr);
+    s_home = body;
     lv_obj_remove_style_all(body);
     lv_obj_set_size(body, LV_PCT(100), 320 - BAR_H - NAV_H);
     lv_obj_align(body, LV_ALIGN_TOP_LEFT, 0, BAR_H);
@@ -241,6 +556,9 @@ void robot_ui_create(void)
         lv_label_set_text(bl, "Test app not flashed");
     }
 
+    locations_page_create(scr);
+    status_page_create(scr);
+
     /* ---- bottom: Home / Locations / Status ---- */
     lv_obj_t *nav = lv_obj_create(scr);
     lv_obj_remove_style_all(nav);
@@ -262,6 +580,7 @@ void robot_ui_create(void)
         lv_obj_center(t);
         s_nav[i] = b;
     }
+    lv_obj_add_state(s_nav[NAV_HOME], LV_STATE_CHECKED);   /* home page first */
 
     timer_cb(NULL);
     lv_timer_create(timer_cb, 50, NULL);

@@ -31,6 +31,7 @@ typedef enum {
     AUDIO_CUE_PARDON,       /* questioning "hm?": dip, then a rising glide */
     AUDIO_CUE_SUCCESS,      /* joyful bright major arpeggio */
     AUDIO_CUE_FAILURE,      /* disappointed falling minor, last note sags */
+    AUDIO_CUE_NEUTRAL,      /* calm two-note "done": stepping down a fourth */
 } audio_cue_t;
 
 void audio_play_cue(audio_cue_t cue);

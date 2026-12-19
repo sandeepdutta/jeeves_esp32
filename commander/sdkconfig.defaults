@@ -23,5 +23,15 @@ CONFIG_LV_DEF_REFR_PERIOD=20
 CONFIG_XPT2046_CONVERT_ADC_TO_COORDS=n
 
 # Wi-Fi: cap TX power. At 20 dBm the radio's current spikes brown out the
-# board on USB power (POWERON reset loop ~1.1 s after boot).
-CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=14
+# board on USB power (POWERON reset loop ~1.1 s after boot). 14 dBm was
+# safe on USB alone; 17 dBm with the battery in, for weaker mesh nodes.
+CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=17
+
+# Wi-Fi buffers trimmed: the robot app runs LVGL, micro-ROS and voice in
+# ~20 kB of free heap, and WPA3 (SAE) needs a lot of it to log in. Fewer
+# preallocated RX buffers and lower dynamic caps leave room for that.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_RX_BA_WIN=4
+CONFIG_ESP_WIFI_TX_BA_WIN=4

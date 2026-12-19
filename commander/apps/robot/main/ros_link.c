@@ -1,8 +1,11 @@
 #include "ros_link.h"
 
 #include <geometry_msgs/msg/twist_stamped.h>
+#include <jeeves_msgs/msg/led_set_msg.h>
+#include <std_msgs/msg/string.h>
 #include <rcl/error_handling.h>
 #include <rcl/rcl.h>
+#include <rclc/executor.h>
 #include <rclc/rclc.h>
 #include <rmw_microros/rmw_microros.h>
 #include <rmw_microros/time_sync.h>
@@ -17,6 +20,8 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "robot_locations.h"
+#include "robot_status.h"
 #include "teleop.h"
 #include "wifi.h"
 
@@ -24,10 +29,20 @@ static const char *TAG = "ros_link";
 
 #define NODE_NAME       "jeeves_commander"
 #define TOPIC_CMD_VEL   "cmd_vel"
+/* The robot's status lights (web GUI), from its jeeves_diagnostics node:
+ * reliable, one message per light on change, all 8 when we subscribe. */
+#define TOPIC_LEDS      "/jeeves_diagnostics/led_set"
+/* Locations, agreed with the robot's jeeves_gui web_server (std_msgs/String):
+ * the list and the GUI status line come on change and every 2 s; commands
+ * are "go <name>" / "cancel", run exactly like the web GUI's buttons. */
+#define TOPIC_LOCATIONS "/jeeves_gui/locations"
+#define TOPIC_GUI_STAT  "/jeeves_gui/status"
+#define TOPIC_GUI_CMD   "/jeeves_gui/command"
+#define DRAIN_MAX       12       /* messages taken per 50 ms tick at most */
 #define STOP_REPEATS    5        /* zeros sent after release (250 ms): a lost one can't leave the robot moving */
 #define PING_EVERY_S    1        /* agent liveness check while connected */
 #define PING_MISSES     3        /* consecutive misses = link lost */
-#define STACK_BYTES     12288
+#define STACK_BYTES     6144     /* measured: ~3 kB used incl. connect */
 #define DISCOVERY_TRIES 2        /* multicast 239.255.0.2:7400, agent needs --discovery */
 #define DISCOVERY_MS    500
 #define TIME_SYNC_MS    200      /* agent clock sync: timeout per attempt */
@@ -101,6 +116,45 @@ static bool wifi_up(void)
     return w.connected;
 }
 
+/* Incoming messages. Strings get fixed buffers: micro-ROS has no heap
+ * allocation for them. Every callback counts, so the loop can drain. */
+static jeeves_msgs__msg__LedSetMsg s_led_msg;   /* no strings */
+static char s_list_buf[512], s_stat_buf[ROBOT_LOC_STATUS];
+static std_msgs__msg__String s_list_msg = { .data = { s_list_buf, 0, sizeof(s_list_buf) } };
+static std_msgs__msg__String s_stat_msg = { .data = { s_stat_buf, 0, sizeof(s_stat_buf) } };
+static uint32_t s_taken;
+
+static void on_led(const void *m)
+{
+    const jeeves_msgs__msg__LedSetMsg *l = m;
+    robot_status_led(l->led_cmd, l->led_number, l->red, l->green, l->blue);
+    s_taken++;
+}
+
+static void on_locations(const void *m)
+{
+    const std_msgs__msg__String *t = m;
+    robot_locations_set_list(t->data.data, (int)t->data.size);
+    s_taken++;
+}
+
+static void on_gui_status(const void *m)
+{
+    const std_msgs__msg__String *t = m;
+    robot_locations_set_status(t->data.data, (int)t->data.size);
+    s_taken++;
+}
+
+/* Optional subscriptions: cmd_vel works without any of them. */
+typedef struct {
+    const char *topic, *what;
+    const rosidl_message_type_support_t *type;
+    void *msg;
+    rclc_subscription_callback_t cb;
+    rcl_subscription_t sub;
+    bool ok;
+} sub_t;
+
 /* One session: connect, publish until the agent or Wi-Fi goes away. */
 static void session(void)
 {
@@ -138,6 +192,49 @@ static void session(void)
         &pub, &node, ROSIDL_GET_MSG_TYPE_SUPPORT(geometry_msgs, msg, TwistStamped),
         TOPIC_CMD_VEL) == RCL_RET_OK;
 
+    /* Optional extras: status lights, locations, GUI commands. All reliable. */
+    sub_t subs[] = {
+        { .topic = TOPIC_LEDS, .what = "status lights", .msg = &s_led_msg, .cb = on_led,
+          .type = ROSIDL_GET_MSG_TYPE_SUPPORT(jeeves_msgs, msg, LedSetMsg) },
+        { .topic = TOPIC_LOCATIONS, .what = "locations", .msg = &s_list_msg, .cb = on_locations,
+          .type = ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String) },
+        { .topic = TOPIC_GUI_STAT, .what = "GUI status", .msg = &s_stat_msg, .cb = on_gui_status,
+          .type = ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String) },
+    };
+    const int nsubs = (int)(sizeof(subs) / sizeof(subs[0]));
+    rclc_executor_t exec = rclc_executor_get_zero_initialized_executor();
+    const bool exec_init = pub_ok &&
+        rclc_executor_init(&exec, &support.context, (size_t)nsubs, &alloc) == RCL_RET_OK;
+    int nsub_ok = 0;
+    for (int i = 0; i < nsubs; i++) {
+        subs[i].sub = rcl_get_zero_initialized_subscription();
+        subs[i].ok = exec_init &&
+            rclc_subscription_init_default(&subs[i].sub, &node, subs[i].type, subs[i].topic) == RCL_RET_OK;
+        if (subs[i].ok && rclc_executor_add_subscription(&exec, &subs[i].sub, subs[i].msg,
+                                                         subs[i].cb, ON_NEW_DATA) != RCL_RET_OK) {
+            IGNORE_RET(rcl_subscription_fini(&subs[i].sub, &node));
+            subs[i].ok = false;
+        }
+        if (subs[i].ok) {
+            nsub_ok++;
+        } else if (pub_ok) {
+            ESP_LOGW(TAG, "no %s: subscribing to %s failed: %s", subs[i].what, subs[i].topic,
+                     rcl_get_error_string().str);
+            rcl_reset_error();
+        }
+    }
+    rcl_publisher_t cmd_pub = rcl_get_zero_initialized_publisher();
+    const bool cmd_ok = pub_ok && rclc_publisher_init_default(
+        &cmd_pub, &node, ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String),
+        TOPIC_GUI_CMD) == RCL_RET_OK;
+    if (pub_ok && !cmd_ok) {
+        ESP_LOGW(TAG, "no location commands: %s failed: %s", TOPIC_GUI_CMD,
+                 rcl_get_error_string().str);
+        rcl_reset_error();
+    }
+    robot_status_reset();
+    robot_locations_clear();
+
     if (pub_ok) {
         portENTER_CRITICAL(&s_agent_lock);
         s_agent = a;
@@ -150,6 +247,14 @@ static void session(void)
                  a.ip, a.port, a.discovered ? "discovered" : "configured fallback",
                  TOPIC_CMD_VEL, CONFIG_COMMANDER_CMD_VEL_FRAME,
                  synced ? "synced to agent" : "NOT synced, stamp 0", TELEOP_HZ);
+        for (int i = 0; i < nsubs; i++) {
+            if (subs[i].ok) {
+                ESP_LOGI(TAG, "subscribed to %s (%s)", subs[i].topic, subs[i].what);
+            }
+        }
+        if (cmd_ok) {
+            ESP_LOGI(TAG, "location commands on %s", TOPIC_GUI_CMD);
+        }
         s_state = ROS_LINK_CONNECTED;
         geometry_msgs__msg__TwistStamped msg = { 0 };
         static char frame[] = CONFIG_COMMANDER_CMD_VEL_FRAME;
@@ -182,6 +287,26 @@ static void session(void)
                     s_sent++;
                 }
             }
+            /* Take everything waiting (the robot sends all 8 lights at
+             * once when we subscribe). */
+            for (int k = 0; nsub_ok > 0 && k < DRAIN_MAX; k++) {
+                const uint32_t before = s_taken;
+                IGNORE_RET(rclc_executor_spin_some(&exec, 0));
+                if (s_taken == before) {
+                    break;
+                }
+            }
+            /* A Locations page press: "go <name>" or "cancel". */
+            char cmd[ROBOT_LOC_CMD];
+            if (robot_locations_take_command(cmd, sizeof(cmd))) {
+                if (cmd_ok) {
+                    std_msgs__msg__String out = { .data = { cmd, strlen(cmd), sizeof(cmd) } };
+                    const bool sent = rcl_publish(&cmd_pub, &out, NULL) == RCL_RET_OK;
+                    ESP_LOGI(TAG, "%s: \"%s\"%s", TOPIC_GUI_CMD, cmd, sent ? "" : " FAILED");
+                } else {
+                    ESP_LOGW(TAG, "dropped \"%s\": no %s publisher", cmd, TOPIC_GUI_CMD);
+                }
+            }
             if (++tick >= TELEOP_HZ * PING_EVERY_S) {
                 tick = 0;
                 misses = rmw_uros_ping_agent(50, 1) == RMW_RET_OK ? 0 : misses + 1;
@@ -207,6 +332,19 @@ static void session(void)
     /* Tear down without waiting on an agent that may be gone. */
     rmw_context_t *ctx = rcl_context_get_rmw_context(&support.context);
     { rmw_ret_t r_ = rmw_uros_set_context_entity_destroy_session_timeout(ctx, 0); (void)r_; }
+    robot_status_reset();
+    robot_locations_clear();
+    if (exec_init) {
+        IGNORE_RET(rclc_executor_fini(&exec));
+    }
+    for (int i = 0; i < nsubs; i++) {
+        if (subs[i].ok) {
+            IGNORE_RET(rcl_subscription_fini(&subs[i].sub, &node));
+        }
+    }
+    if (cmd_ok) {
+        IGNORE_RET(rcl_publisher_fini(&cmd_pub, &node));
+    }
     if (pub_ok) {
         IGNORE_RET(rcl_publisher_fini(&pub, &node));
     }

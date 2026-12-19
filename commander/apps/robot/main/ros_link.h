@@ -13,6 +13,8 @@
  * the stick is pushed; on release it sends STOP_REPEATS zero messages
  * (250 ms) and then goes quiet. The robot should still stop on its own if
  * messages stop arriving mid-drive. Reconnects by itself.
+ * It also subscribes to the robot's status lights (/jeeves_diagnostics/
+ * led_set, jeeves_msgs/LedSetMsg, reliable) and feeds them to robot_status.
  */
 
 typedef enum {

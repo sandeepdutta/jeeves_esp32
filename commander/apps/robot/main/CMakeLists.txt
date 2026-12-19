@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "main.c" "robot_ui.c" "teleop.c" "ros_link.c" "voice.c"
+    SRCS "robot_status.c" "robot_locations.c" "main.c" "robot_ui.c" "teleop.c" "ros_link.c" "voice.c"
     INCLUDE_DIRS "."
     PRIV_REQUIRES jeeves_board esp_driver_gpio micro_ros_espidf_component lwip esp_timer esp_netif
 )

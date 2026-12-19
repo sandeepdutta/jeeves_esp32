@@ -306,6 +306,10 @@ static const cue_def_t CUES[] = {
         { 220,  622,    0, 380, 150 },          /* Eb5 */
         { 440,  523,  494, 750, 320 },          /* C5, sagging flat */
     } },
+    [AUDIO_CUE_NEUTRAL] = { .count = 2, .n = {
+        {   0, 1047,    0, 260,  90 },          /* C6 */
+        { 160,  784,    0, 600, 220 },          /* G5, settles */
+    } },
 };
 
 static bool render_cue(const cue_def_t *c)

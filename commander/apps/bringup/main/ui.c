@@ -292,7 +292,7 @@ static void freq_cb(lv_event_t *e)
 }
 
 typedef enum { SND_TONE, SND_BEEP, SND_SWEEP, SND_SCALE, SND_MELODY, SND_NOISE,
-               SND_CUE_STARTUP, SND_CUE_HEARD, SND_CUE_PARDON, SND_CUE_SUCCESS, SND_CUE_FAILURE, SND_STOP } snd_t;
+               SND_CUE_STARTUP, SND_CUE_HEARD, SND_CUE_PARDON, SND_CUE_SUCCESS, SND_CUE_FAILURE, SND_CUE_NEUTRAL, SND_STOP } snd_t;
 
 static void sound_btn_cb(lv_event_t *e)
 {
@@ -308,6 +308,7 @@ static void sound_btn_cb(lv_event_t *e)
     case SND_CUE_PARDON:  audio_play_cue(AUDIO_CUE_PARDON); break;
     case SND_CUE_SUCCESS: audio_play_cue(AUDIO_CUE_SUCCESS); break;
     case SND_CUE_FAILURE: audio_play_cue(AUDIO_CUE_FAILURE); break;
+    case SND_CUE_NEUTRAL: audio_play_cue(AUDIO_CUE_NEUTRAL); break;
     case SND_STOP:   audio_stop(); break;
     }
 }
@@ -351,6 +352,7 @@ static void build_sound_tab(lv_obj_t *tab)
         {LV_SYMBOL_BELL " Pardon?",      SND_CUE_PARDON},
         {LV_SYMBOL_BELL " Success",      SND_CUE_SUCCESS},
         {LV_SYMBOL_BELL " Failure",      SND_CUE_FAILURE},
+        {LV_SYMBOL_BELL " Done",         SND_CUE_NEUTRAL},
         {LV_SYMBOL_STOP " Stop",         SND_STOP},
     };
     for (size_t i = 0; i < sizeof(BTNS) / sizeof(BTNS[0]); i++) {
