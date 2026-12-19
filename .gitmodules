@@ -12,7 +12,3 @@
 	path = audio_common
 	url = https://github.com/ros-drivers/audio_common.git
 	branch = ros2
-[submodule "commander/third_party/micro_ros_espidf_component"]
-	path = commander/third_party/micro_ros_espidf_component
-	url = git@github.com:sandeepdutta/micro_ros_espidf_component.git
-	branch = jazzy

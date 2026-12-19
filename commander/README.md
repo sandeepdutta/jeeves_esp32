@@ -131,17 +131,19 @@ chimes exist (`audio_play_cue`) but aren't triggered yet.
 
 ### micro-ROS
 
-- **Library:** `third_party/micro_ros_espidf_component` is a submodule of
-  the jazzy fork (`sandeepdutta/micro_ros_espidf_component`), separate from
-  `/workspaces/micro_ros_espidf_component`: `libmicroros.a` lives inside the
-  component folder, and that one is built for `base_esp32`'s ESP32-S3. Here
-  it is built for the ESP32, with the UDP transport set in
-  `apps/robot/app-colcon.meta`. Only the robot app includes it (+60 KB).
+- **Library:** the shared `/workspaces/micro_ros_espidf_component`
+  submodule (the jazzy fork, `sandeepdutta/micro_ros_espidf_component`),
+  also used by `base_esp32`. The sources are shared; each app gets its own
+  build in `micro_ros_build/` beside it, so here it is built for the ESP32
+  with the UDP transport set in `apps/robot/app-colcon.meta`, while
+  `base_esp32` keeps its ESP32-S3 serial build. Only the robot app includes
+  it (+60 KB).
 - **First build:** the first `idf.py build` of the robot app runs colcon to
-  build `libmicroros.a` (about 2 minutes if `micro_ros_dev` and
-  `micro_ros_src/src` are already there; otherwise it clones about 30 repos
-  first). After changing `app-colcon.meta`, run
-  `idf.py -C apps/robot build clean-microros` and build again.
+  build `apps/robot/micro_ros_build/libmicroros.a` (about 2 minutes if
+  `micro_ros_dev` and `micro_ros_src/src` are already there; otherwise it
+  clones about 30 repos first). It survives `idf.py fullclean`. Changing
+  `app-colcon.meta` rebuilds it on the next build;
+  `idf.py -C apps/robot clean-microros` removes it.
 - **Agent:** UDP, found by **discovery**. The robot runs its agent on UDP
   **8887** (8888 is the old M5Stick audio bridge) with discovery on:
   `ros2 run micro_ros_agent micro_ros_agent udp4 --port 8887 --discovery 7400`.
@@ -454,7 +456,7 @@ apps/robot/main/
   voice.c/h             push-to-talk on button 2, voice protocol v1 over TCP
   Kconfig.projbuild     voice host and port
 apps/robot/app-colcon.meta  micro-ROS build options (UDP transport)
-third_party/micro_ros_espidf_component/  micro-ROS (submodule, ESP32 build)
+apps/robot/micro_ros_build/  this app's micro-ROS build (git-ignored)
 apps/bringup/main/
   main.c                start-up, next boot → robot app
   ui.c/h                test tabs

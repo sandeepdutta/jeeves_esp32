@@ -1,4 +1,5 @@
 base_esp32/build/
+base_esp32/micro_ros_build/
 m5stick/build/
 m5stick/managed_components/
 m5stick/sdkconfig
@@ -13,3 +14,4 @@ commander/apps/*/build/
 commander/apps/*/managed_components/
 commander/apps/*/sdkconfig
 commander/apps/*/sdkconfig.old
+commander/apps/*/micro_ros_build/
