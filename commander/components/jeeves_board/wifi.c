@@ -29,8 +29,21 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         ESP_LOGI(TAG, "connecting to \"%s\"", s_st.ssid);
         esp_wifi_connect();
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
+        const wifi_event_sta_connected_t *ev = data;
+        ESP_LOGI(TAG, "associated with AP %02x:%02x:%02x:%02x:%02x:%02x, channel %d",
+                 ev->bssid[0], ev->bssid[1], ev->bssid[2], ev->bssid[3], ev->bssid[4], ev->bssid[5],
+                 ev->channel);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *ev = data;
+        if (ev->reason == WIFI_REASON_ROAMING) {
+            /* The roaming app is moving us to a better AP and reconnects by
+             * itself. Keep the IP and "connected" so the ROS session rides
+             * through the brief gap instead of being torn down. */
+            s_st.roams++;
+            ESP_LOGI(TAG, "roaming to a better AP (RSSI was %d dBm)", ev->rssi);
+            return;
+        }
         s_st.connected = false;
         s_st.ip[0] = '\0';
         s_st.disconnects++;
@@ -87,12 +100,26 @@ esp_err_t wifi_init(void)
     /* Zero-init would leave SAE on slow hunt-and-peck only, whose first
      * handshake timed out (reason 204). Prefer H2E, fall back if needed. */
     cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+    /* UniFi: let the APs steer us (802.11k neighbour reports, 802.11v BSS
+     * transition); the roaming app (sdkconfig) also scans when weak. */
+    cfg.sta.rm_enabled = 1;
+    cfg.sta.btm_enabled = 1;
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "mode");
     ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_STA, &cfg), TAG, "config");
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "start");
     /* Unit 0.25 dBm. Kept below the 20 dBm default: see sdkconfig.defaults. */
     esp_wifi_set_max_tx_power(CONFIG_ESP_PHY_MAX_WIFI_TX_POWER * 4);
     return ESP_OK;
+}
+
+void wifi_reconnect(void)
+{
+    if (!s_st.started || !s_st.configured) {
+        return;
+    }
+    ESP_LOGW(TAG, "rejoining (link up but unresponsive)");
+    /* The disconnect event starts the retry timer, which reconnects. */
+    esp_wifi_disconnect();
 }
 
 void wifi_stop(void)

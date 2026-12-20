@@ -35,3 +35,14 @@ CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16
 CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=16
 CONFIG_ESP_WIFI_RX_BA_WIN=4
 CONFIG_ESP_WIFI_TX_BA_WIN=4
+
+# Wi-Fi roaming (UniFi, several APs): 802.11k/v so the APs can steer us,
+# plus Espressif's roaming app, which scans when the signal gets weak and
+# moves to a clearly stronger AP. Thresholds sit near where the link to the
+# robot started failing (about -74 dBm).
+CONFIG_ESP_WIFI_11KV_SUPPORT=y
+CONFIG_ESP_WIFI_ENABLE_ROAMING_APP=y
+CONFIG_ESP_WIFI_ROAMING_LOW_RSSI_THRESHOLD=-70
+CONFIG_ESP_WIFI_ROAMING_PERIODIC_SCAN_THRESHOLD=-65
+CONFIG_ESP_WIFI_ROAMING_SCAN_MONITOR_INTERVAL=30
+CONFIG_ESP_WIFI_ROAMING_SCAN_ROAM_RSSI_DIFF=10

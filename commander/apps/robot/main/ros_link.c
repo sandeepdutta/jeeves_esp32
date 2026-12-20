@@ -18,6 +18,7 @@
 #include <uxr/client/profile/transport/ip/ip.h>
 
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "robot_locations.h"
@@ -41,7 +42,10 @@ static const char *TAG = "ros_link";
 #define DRAIN_MAX       12       /* messages taken per 50 ms tick at most */
 #define STOP_REPEATS    5        /* zeros sent after release (250 ms): a lost one can't leave the robot moving */
 #define PING_EVERY_S    1        /* agent liveness check while connected */
-#define PING_MISSES     3        /* consecutive misses = link lost */
+#define PING_TIMEOUT_MS 200      /* per check: both ends sit near -70 dBm, replies can be late */
+#define PING_MISSES     5        /* consecutive misses = link lost (~6 s of silence) */
+#define PROBE_LOG_EVERY 10       /* log every Nth failed pre-connect probe */
+#define REJOIN_AFTER    8        /* failed probes (~20 s) before rejoining Wi-Fi */
 #define STACK_BYTES     6144     /* measured: ~3 kB used incl. connect */
 #define DISCOVERY_TRIES 2        /* multicast 239.255.0.2:7400, agent needs --discovery */
 #define DISCOVERY_MS    500
@@ -172,13 +176,46 @@ static void session(void)
     }
     rmw_uros_options_set_udp_address(a.ip, a.port, rmw_opts);
 
+    /* Fixed client key from the MAC: on reconnect the agent replaces our old
+     * session instead of keeping it (and a stale /jeeves_commander node). */
+    {
+        uint8_t mac[6] = { 0 };
+        esp_read_mac(mac, ESP_MAC_WIFI_STA);
+        uint32_t key = ((uint32_t)mac[2] << 24) | ((uint32_t)mac[3] << 16) |
+                       ((uint32_t)mac[4] << 8) | mac[5];
+        rmw_uros_options_set_client_key(key ? key : 1, rmw_opts);
+    }
+
     /* Cheap probe first, so a missing agent doesn't cost a full init. */
-    if (rmw_uros_ping_agent_options(300, 1, rmw_opts) != RMW_RET_OK) {
+    static unsigned probe_fails;
+    if (rmw_uros_ping_agent_options(PING_TIMEOUT_MS, 2, rmw_opts) != RMW_RET_OK) {
+        if (probe_fails++ % PROBE_LOG_EVERY == 0) {
+            wifi_status_t ws;
+            wifi_get_status(&ws);
+            ESP_LOGW(TAG, "no reply from agent %s:%s (%u tries, RSSI %d dBm)",
+                     a.ip, a.port, probe_fails, ws.rssi);
+        }
+        /* Wi-Fi says connected but nothing answers: rejoin, which renews the
+         * AP association and ARP. Cheap, and harmless if the agent is just down. */
+        if (probe_fails % REJOIN_AFTER == 0) {
+            wifi_reconnect();
+        }
         IGNORE_RET(rcl_init_options_fini(&opts));
         return;
     }
+    probe_fails = 0;
 
     rclc_support_t support;
+    /* Clean slate. With our fixed client key, the agent reuses a session it
+     * still holds for us (reset, sleep or a lost link never closed it):
+     * old node, subscriptions and all, so our fresh creates fail. Open once
+     * and close at once: the close (DELETE_CLIENT) makes the agent drop
+     * everything. The real session below then starts empty. */
+    if (rclc_support_init_with_options(&support, 0, NULL, &opts, &alloc) == RCL_RET_OK) {
+        IGNORE_RET(rclc_support_fini(&support));
+    } else {
+        rcl_reset_error();
+    }
     if (rclc_support_init_with_options(&support, 0, NULL, &opts, &alloc) != RCL_RET_OK) {
         ESP_LOGW(TAG, "session init failed: %s", rcl_get_error_string().str);
         rcl_reset_error();
@@ -309,7 +346,10 @@ static void session(void)
             }
             if (++tick >= TELEOP_HZ * PING_EVERY_S) {
                 tick = 0;
-                misses = rmw_uros_ping_agent(50, 1) == RMW_RET_OK ? 0 : misses + 1;
+                misses = rmw_uros_ping_agent(PING_TIMEOUT_MS, 1) == RMW_RET_OK ? 0 : misses + 1;
+                if (misses > 0) {
+                    ESP_LOGW(TAG, "agent ping missed (%d of %d)", misses, PING_MISSES);
+                }
                 if (misses >= PING_MISSES) {
                     ESP_LOGW(TAG, "agent lost");
                     break;
