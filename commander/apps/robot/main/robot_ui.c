@@ -124,23 +124,27 @@ static bool task_running(const char *status)
            strncmp(status, "Follow me", 9) == 0;
 }
 
+/* ~800 bytes, so off the LVGL task stack; shared by the Locations page and
+ * the Home page snapshot line (both run on the LVGL task only). */
+static robot_locations_t s_loc_buf;
+
 static void locations_update(void)
 {
-    static robot_locations_t loc;           /* ~700 bytes: off the LVGL task stack */
-    robot_locations_get(&loc);
-    const int pages = loc.n > 0 ? (loc.n + LOC_PER_PAGE - 1) / LOC_PER_PAGE : 1;
+    robot_locations_t *const loc = &s_loc_buf;
+    robot_locations_get(loc);
+    const int pages = loc->n > 0 ? (loc->n + LOC_PER_PAGE - 1) / LOC_PER_PAGE : 1;
     if (s_loc_page >= pages) {
         s_loc_page = pages - 1;
     }
     const int first = s_loc_page * LOC_PER_PAGE;
-    if (loc.version != s_loc_version || s_loc_page != s_loc_shown_page) {   /* relabel */
-        s_loc_version = loc.version;
+    if (loc->version != s_loc_version || s_loc_page != s_loc_shown_page) {   /* relabel */
+        s_loc_version = loc->version;
         s_loc_shown_page = s_loc_page;
         for (int k = 0; k < LOC_PER_PAGE; k++) {
             const int i = first + k;
-            lv_obj_set_hidden(s_loc_btn[k], i >= loc.n);
-            if (i < loc.n) {
-                set_text(s_loc_lbl[k], loc.name[i]);
+            lv_obj_set_hidden(s_loc_btn[k], i >= loc->n);
+            if (i < loc->n) {
+                set_text(s_loc_lbl[k], loc->name[i]);
             }
         }
         /* More than one page: show where we are and that there is more. */
@@ -150,28 +154,28 @@ static void locations_update(void)
         lv_obj_set_state(s_loc_next, LV_STATE_DISABLED, s_loc_page >= pages - 1);
         char buf[48];
         if (pages > 1) {
-            snprintf(buf, sizeof(buf), "Page %d of %d  -  %d places", s_loc_page + 1, pages, loc.n);
+            snprintf(buf, sizeof(buf), "Page %d of %d  -  %d places", s_loc_page + 1, pages, loc->n);
         } else {
-            snprintf(buf, sizeof(buf), loc.n == 1 ? "%d place" : "%d places", loc.n);
+            snprintf(buf, sizeof(buf), loc->n == 1 ? "%d place" : "%d places", loc->n);
         }
-        set_text(s_loc_pages, loc.n > 0 ? buf : "");
+        set_text(s_loc_pages, loc->n > 0 ? buf : "");
     }
     const bool up = ros_link_state() == ROS_LINK_CONNECTED;
-    for (int k = 0; k < LOC_PER_PAGE && first + k < loc.n; k++) {
+    for (int k = 0; k < LOC_PER_PAGE && first + k < loc->n; k++) {
         lv_obj_set_state(s_loc_btn[k], LV_STATE_DISABLED, !up);
-        lv_obj_set_state(s_loc_btn[k], LV_STATE_CHECKED, up && going_to(loc.status, loc.name[first + k]));
+        lv_obj_set_state(s_loc_btn[k], LV_STATE_CHECKED, up && going_to(loc->status, loc->name[first + k]));
     }
     /* Cancel: green while a task runs, red when idle, like the web GUI. */
-    const bool running = up && task_running(loc.status);
+    const bool running = up && task_running(loc->status);
     lv_obj_set_state(s_loc_cancel, LV_STATE_DISABLED, !up);
     set_bg(s_loc_cancel, lv_palette_main(running ? LV_PALETTE_GREEN : LV_PALETTE_RED));
 
     if (!up) {
         set_text(s_loc_note, "robot not connected");
-    } else if (loc.n == 0) {
+    } else if (loc->n == 0) {
         set_text(s_loc_note, "waiting for the robot");
-    } else if (loc.status[0]) {
-        set_text(s_loc_note, loc.status);
+    } else if (loc->status[0]) {
+        set_text(s_loc_note, loc->status);
     } else {
         set_text(s_loc_note, "");
     }
@@ -200,6 +204,49 @@ static void cancel_cb(lv_event_t *e)
     ESP_LOGI("robot_ui", "cancel pressed");
 }
 
+/* Home page: Save Snapshot (the robot's rosbag recorder writes its last
+ * few minutes of every topic) and the result line under it. */
+#define SNAP_NO_ANSWER_MS 40000     /* the robot gives up after 30 s */
+static lv_obj_t *s_snap_btn, *s_snap_lbl;
+
+static void snapshot_cb(lv_event_t *e)
+{
+    (void)e;
+    robot_locations_snapshot();
+    ESP_LOGI("robot_ui", "save snapshot pressed");
+}
+
+static void snapshot_update(void)
+{
+    robot_locations_t *l = &s_loc_buf;
+    robot_locations_get(l);
+    const bool up = ros_link_state() == ROS_LINK_CONNECTED;
+    const bool saving = strncmp(l->snapshot, "Snapshot saving", 15) == 0;
+    const bool late = l->snap_waiting &&
+                      esp_log_timestamp() - l->snap_asked_ms > SNAP_NO_ANSWER_MS;
+    const char *text = l->snapshot;
+    lv_color_t col = lv_color_white();
+    if (!up) {
+        text = "";
+    } else if (late) {
+        text = "Snapshot: no answer from robot";
+        col = lv_palette_main(LV_PALETTE_RED);
+    } else if (l->snap_waiting && !saving) {
+        text = "Snapshot: asking robot...";
+        col = lv_palette_main(LV_PALETTE_YELLOW);
+    } else if (saving) {
+        col = lv_palette_main(LV_PALETTE_YELLOW);
+    } else if (strncmp(text, "Snapshot saved", 14) == 0) {
+        col = lv_palette_main(LV_PALETTE_GREEN);
+    } else if (strncmp(text, "Snapshot failed", 15) == 0) {
+        col = lv_palette_main(LV_PALETTE_RED);
+    }
+    set_text(s_snap_lbl, text);
+    set_text_color(s_snap_lbl, col);
+    const bool busy = (l->snap_waiting && !late) || saving;
+    lv_obj_set_state(s_snap_btn, LV_STATE_DISABLED, !up || busy);
+}
+
 static void timer_cb(lv_timer_t *t)
 {
     (void)t;
@@ -207,6 +254,8 @@ static void timer_cb(lv_timer_t *t)
         status_update();
     } else if (s_page == NAV_LOCATIONS) {
         locations_update();
+    } else {
+        snapshot_update();
     }
     teleop_cmd_t c;
     teleop_get(&c);
@@ -542,6 +591,20 @@ void robot_ui_create(void)
     lv_obj_t *spacer = lv_obj_create(col);
     lv_obj_remove_style_all(spacer);
     lv_obj_set_flex_grow(spacer, 1);
+
+    s_snap_btn = lv_button_create(col);
+    lv_obj_set_width(s_snap_btn, LV_PCT(100));
+    lv_obj_set_height(s_snap_btn, 44);
+    lv_obj_set_style_bg_color(s_snap_btn, lv_palette_main(LV_PALETTE_BLUE), 0);
+    lv_obj_add_event_cb(s_snap_btn, snapshot_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *sl = lv_label_create(s_snap_btn);
+    lv_label_set_text(sl, LV_SYMBOL_SAVE " Save Snapshot");
+    lv_obj_set_style_text_font(sl, &lv_font_montserrat_20, 0);
+    lv_obj_center(sl);
+    lv_obj_add_state(s_snap_btn, LV_STATE_DISABLED);
+    s_snap_lbl = label(col, "");
+    lv_label_set_long_mode(s_snap_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_width(s_snap_lbl, LV_PCT(100));
 
     /* Long press, so a stray touch while driving can't leave the app. */
     lv_obj_t *btn = lv_button_create(col);

@@ -38,6 +38,7 @@ static const char *TAG = "ros_link";
  * are "go <name>" / "cancel", run exactly like the web GUI's buttons. */
 #define TOPIC_LOCATIONS "/jeeves_gui/locations"
 #define TOPIC_GUI_STAT  "/jeeves_gui/status"
+#define TOPIC_SNAPSHOT  "/jeeves_gui/snapshot"   /* snapshot results, see robot_locations.h */
 #define TOPIC_GUI_CMD   "/jeeves_gui/command"
 #define DRAIN_MAX       12       /* messages taken per 50 ms tick at most */
 #define STOP_REPEATS    5        /* zeros sent after release (250 ms): a lost one can't leave the robot moving */
@@ -45,7 +46,6 @@ static const char *TAG = "ros_link";
 #define PING_TIMEOUT_MS 200      /* per check: both ends sit near -70 dBm, replies can be late */
 #define PING_MISSES     5        /* consecutive misses = link lost (~6 s of silence) */
 #define PROBE_LOG_EVERY 10       /* log every Nth failed pre-connect probe */
-#define REJOIN_AFTER    8        /* failed probes (~20 s) before rejoining Wi-Fi */
 #define STACK_BYTES     6144     /* measured: ~3 kB used incl. connect */
 #define DISCOVERY_TRIES 2        /* multicast 239.255.0.2:7400, agent needs --discovery */
 #define DISCOVERY_MS    500
@@ -123,9 +123,10 @@ static bool wifi_up(void)
 /* Incoming messages. Strings get fixed buffers: micro-ROS has no heap
  * allocation for them. Every callback counts, so the loop can drain. */
 static jeeves_msgs__msg__LedSetMsg s_led_msg;   /* no strings */
-static char s_list_buf[512], s_stat_buf[ROBOT_LOC_STATUS];
+static char s_list_buf[512], s_stat_buf[ROBOT_LOC_STATUS], s_snap_buf[ROBOT_LOC_SNAP];
 static std_msgs__msg__String s_list_msg = { .data = { s_list_buf, 0, sizeof(s_list_buf) } };
 static std_msgs__msg__String s_stat_msg = { .data = { s_stat_buf, 0, sizeof(s_stat_buf) } };
+static std_msgs__msg__String s_snap_msg = { .data = { s_snap_buf, 0, sizeof(s_snap_buf) } };
 static uint32_t s_taken;
 
 static void on_led(const void *m)
@@ -146,6 +147,13 @@ static void on_gui_status(const void *m)
 {
     const std_msgs__msg__String *t = m;
     robot_locations_set_status(t->data.data, (int)t->data.size);
+    s_taken++;
+}
+
+static void on_snapshot(const void *m)
+{
+    const std_msgs__msg__String *t = m;
+    robot_locations_set_snapshot(t->data.data, (int)t->data.size);
     s_taken++;
 }
 
@@ -195,11 +203,6 @@ static void session(void)
             ESP_LOGW(TAG, "no reply from agent %s:%s (%u tries, RSSI %d dBm)",
                      a.ip, a.port, probe_fails, ws.rssi);
         }
-        /* Wi-Fi says connected but nothing answers: rejoin, which renews the
-         * AP association and ARP. Cheap, and harmless if the agent is just down. */
-        if (probe_fails % REJOIN_AFTER == 0) {
-            wifi_reconnect();
-        }
         IGNORE_RET(rcl_init_options_fini(&opts));
         return;
     }
@@ -229,13 +232,16 @@ static void session(void)
         &pub, &node, ROSIDL_GET_MSG_TYPE_SUPPORT(geometry_msgs, msg, TwistStamped),
         TOPIC_CMD_VEL) == RCL_RET_OK;
 
-    /* Optional extras: status lights, locations, GUI commands. All reliable. */
+    /* Optional extras: status lights, locations, GUI status, snapshot results. All reliable. */
     sub_t subs[] = {
         { .topic = TOPIC_LEDS, .what = "status lights", .msg = &s_led_msg, .cb = on_led,
           .type = ROSIDL_GET_MSG_TYPE_SUPPORT(jeeves_msgs, msg, LedSetMsg) },
         { .topic = TOPIC_LOCATIONS, .what = "locations", .msg = &s_list_msg, .cb = on_locations,
           .type = ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String) },
         { .topic = TOPIC_GUI_STAT, .what = "GUI status", .msg = &s_stat_msg, .cb = on_gui_status,
+          .type = ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String) },
+        /* 4th and last subscription slot (app-colcon.meta: max 4) */
+        { .topic = TOPIC_SNAPSHOT, .what = "snapshot results", .msg = &s_snap_msg, .cb = on_snapshot,
           .type = ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String) },
     };
     const int nsubs = (int)(sizeof(subs) / sizeof(subs[0]));
@@ -301,6 +307,7 @@ static void session(void)
         TickType_t last = xTaskGetTickCount();
         int tick = 0, misses = 0, resync = 0;
         int zeros_left = 0;          /* nothing to stop at connect */
+        unsigned drive_ok = 0, drive_fail = 0;   /* per stick push, for the log */
         while (wifi_up()) {
             teleop_cmd_t c;
             teleop_get(&c);
@@ -310,6 +317,10 @@ static void session(void)
                 zeros_left = STOP_REPEATS;
             }
             if (moving || zeros_left > 0) {
+                if (moving && drive_ok + drive_fail == 0) {
+                    ESP_LOGI(TAG, "%s: driving (%.2f m/s, %.2f rad/s)", TOPIC_CMD_VEL,
+                             c.linear_x, c.angular_z);
+                }
                 if (!moving) {
                     zeros_left--;
                 }
@@ -322,6 +333,17 @@ static void session(void)
                 }
                 if (rcl_publish(&pub, &msg, NULL) == RCL_RET_OK) {
                     s_sent++;
+                    drive_ok++;
+                } else {
+                    drive_fail++;
+                }
+                if (zeros_left == 0) {
+                    ESP_LOGI(TAG, "%s: stopped, sent %u%s", TOPIC_CMD_VEL, drive_ok,
+                             drive_fail ? " (some FAILED)" : "");
+                    if (drive_fail) {
+                        ESP_LOGW(TAG, "%s: %u publishes failed", TOPIC_CMD_VEL, drive_fail);
+                    }
+                    drive_ok = drive_fail = 0;
                 }
             }
             /* Take everything waiting (the robot sends all 8 lights at

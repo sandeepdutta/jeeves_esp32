@@ -10,8 +10,13 @@
  *                          sent on change and every 2 s
  *   /jeeves_gui/status     robot -> us: the web GUI status line ("Going to
  *                          desk left", "Task succeeded", ...), same timing
- *   /jeeves_gui/command    us -> robot: "go <name>" (a GUI location button)
- *                          or "cancel" (the GUI Cancel button)
+ *   /jeeves_gui/command    us -> robot: "go <name>" (a GUI location button),
+ *                          "cancel" (the GUI Cancel button) or "snapshot"
+ *                          (the GUI Save Snapshot button: the rosbag
+ *                          recorder writes its last ~6 min of all topics)
+ *   /jeeves_gui/snapshot   robot -> us, latched: "Snapshot saving", then
+ *                          "Snapshot saved HH:MM:SS" or
+ *                          "Snapshot failed: <reason>"
  * Thread-safe.
  */
 
@@ -19,6 +24,7 @@
 #define ROBOT_LOC_NAME    24    /* incl. NUL */
 #define ROBOT_LOC_STATUS  96    /* incl. NUL */
 #define ROBOT_LOC_CMD     (ROBOT_LOC_NAME + 4)
+#define ROBOT_LOC_SNAP    64    /* incl. NUL */
 
 typedef struct {
     int n;                                  /* names shown (<= ROBOT_LOC_MAX) */
@@ -26,16 +32,21 @@ typedef struct {
     char name[ROBOT_LOC_MAX][ROBOT_LOC_NAME];
     char status[ROBOT_LOC_STATUS];          /* "" = none received */
     uint32_t version;                       /* bumps when the names change */
+    char snapshot[ROBOT_LOC_SNAP];          /* last snapshot line, "" = none */
+    bool snap_waiting;                      /* we asked, no result yet */
+    uint32_t snap_asked_ms;                 /* when we asked (esp_log_timestamp) */
 } robot_locations_t;
 
 /* From ros_link. */
 void robot_locations_set_list(const char *text, int len);   /* "\n"-separated */
 void robot_locations_set_status(const char *text, int len);
+void robot_locations_set_snapshot(const char *text, int len);
 void robot_locations_clear(void);                           /* link lost */
 void robot_locations_get(robot_locations_t *out);
 
 /* From the UI. */
 void robot_locations_go(int i);
 void robot_locations_cancel(void);
-/* From ros_link: the pending command ("go <name>" / "cancel"), if any. */
+void robot_locations_snapshot(void);
+/* From ros_link: the pending command ("go <name>" / "cancel" / "snapshot"). */
 bool robot_locations_take_command(char *cmd, int len);

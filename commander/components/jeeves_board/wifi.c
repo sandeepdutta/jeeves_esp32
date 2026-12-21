@@ -112,16 +112,6 @@ esp_err_t wifi_init(void)
     return ESP_OK;
 }
 
-void wifi_reconnect(void)
-{
-    if (!s_st.started || !s_st.configured) {
-        return;
-    }
-    ESP_LOGW(TAG, "rejoining (link up but unresponsive)");
-    /* The disconnect event starts the retry timer, which reconnects. */
-    esp_wifi_disconnect();
-}
-
 void wifi_stop(void)
 {
     if (!s_st.started || !s_st.configured) {

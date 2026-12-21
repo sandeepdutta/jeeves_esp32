@@ -122,10 +122,52 @@ void robot_locations_set_status(const char *text, int len)
     }
 }
 
+/* Snapshot result. A tone plays only for a result to our own request, so
+ * the latched last result seen at connect, or a snapshot taken from the
+ * web GUI, stays quiet. */
+void robot_locations_set_snapshot(const char *text, int len)
+{
+    if (len >= ROBOT_LOC_SNAP) {
+        len = ROBOT_LOC_SNAP - 1;
+    }
+    char now[ROBOT_LOC_SNAP];
+    memcpy(now, text, (size_t)len);
+    now[len] = '\0';
+    const bool saved = starts_with(now, "Snapshot saved");
+    const bool failed = starts_with(now, "Snapshot failed");
+    bool changed, ours = false;
+    portENTER_CRITICAL(&s_lock);
+    changed = strcmp(s_loc.snapshot, now) != 0;
+    memcpy(s_loc.snapshot, now, sizeof(now));
+    if (changed && (saved || failed)) {
+        ours = s_loc.snap_waiting;
+        s_loc.snap_waiting = false;
+    }
+    portEXIT_CRITICAL(&s_lock);
+    if (!changed) {
+        return;
+    }
+    ESP_LOGI(TAG, "snapshot: \"%s\"%s", now, ours ? " (ours)" : "");
+    if (ours) {
+        audio_play_cue(saved ? AUDIO_CUE_SUCCESS : AUDIO_CUE_FAILURE);
+    }
+}
+
+void robot_locations_snapshot(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    strlcpy(s_cmd, "snapshot", sizeof(s_cmd));
+    s_loc.snap_waiting = true;
+    s_loc.snap_asked_ms = esp_log_timestamp();
+    portEXIT_CRITICAL(&s_lock);
+}
+
 void robot_locations_clear(void)
 {
     portENTER_CRITICAL(&s_lock);
     s_loc.status[0] = '\0';
+    s_loc.snapshot[0] = '\0';
+    s_loc.snap_waiting = false;
     s_cmd[0] = '\0';                /* a press while disconnected is dropped */
     portEXIT_CRITICAL(&s_lock);
 }

@@ -20,9 +20,5 @@ esp_err_t wifi_init(void);
 
 void wifi_get_status(wifi_status_t *st);
 
-/* Drop the association and rejoin (strongest AP again, fresh ARP).
- * For when Wi-Fi looks up but nothing gets through. */
-void wifi_reconnect(void);
-
 /* Disconnect and power the radio down (before deep sleep). */
 void wifi_stop(void);
