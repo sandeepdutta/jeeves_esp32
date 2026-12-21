@@ -43,6 +43,9 @@ void robot_locations_set_status(const char *text, int len);
 void robot_locations_set_snapshot(const char *text, int len);
 void robot_locations_clear(void);                           /* link lost */
 void robot_locations_get(robot_locations_t *out);
+/* Robot task state from the GUI status line: false = no status yet;
+ * else *busy is true while a task runs ("Going to", "Follow me: ", ...). */
+bool robot_locations_task_state(bool *busy);
 
 /* From the UI. */
 void robot_locations_go(int i);

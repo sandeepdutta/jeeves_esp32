@@ -275,6 +275,7 @@ typedef struct {
 typedef struct {
     chime_t n[CUE_VOICES];
     int count;
+    float gain;         /* 0 = full (1.0); below 1 for quiet cues */
 } cue_def_t;
 
 /* Note names: B4 494, C5 523, Eb5 622, E5 659, G5 784, A5 880, B5 988,
@@ -309,6 +310,14 @@ static const cue_def_t CUES[] = {
     [AUDIO_CUE_NEUTRAL] = { .count = 2, .n = {
         {   0, 1047,    0, 260,  90 },          /* C6 */
         { 160,  784,    0, 600, 220 },          /* G5, settles */
+    } },
+    /* Two quick upward chirps, softer than the cues: feedback for a button
+     * press. The first starts after 40 ms of silence: the amplifier is only
+     * switched on 5 ms before playback and needs longer than that to come
+     * up, which swallowed most of a shorter, earlier chirp. */
+    [AUDIO_CUE_TWEET] = { .count = 2, .gain = 0.6f, .n = {
+        {  40, 1800, 2700,  80,  60 },
+        { 135, 2100, 3100,  95,  70 },
     } },
 };
 
@@ -367,7 +376,7 @@ static bool render_cue(const cue_def_t *c)
                 const float sn = sinf(phase[v]), cs = cosf(phase[v]);
                 mix += env * (sn + CHIME_H2 * 2.0f * sn * cs) / (1.0f + CHIME_H2);
             }
-            mix *= CHIME_GAIN;
+            mix *= CHIME_GAIN * (c->gain > 0 ? c->gain : 1.0f);
             mix = mix > 1.0f ? 1.0f : (mix < -1.0f ? -1.0f : mix);
             const float x = mix * amp;
             s_hpf_y = HPF_A * (s_hpf_y + x - s_hpf_x);

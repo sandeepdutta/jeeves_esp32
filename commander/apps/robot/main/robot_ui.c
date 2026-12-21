@@ -14,6 +14,7 @@
 #include <string.h>
 #include <strings.h>
 #include "robot_locations.h"
+#include "audio.h"
 #include "robot_status.h"
 #include "esp_log.h"
 #include "appswitch.h"
@@ -32,6 +33,7 @@
 #define NAV_H    56             /* bottom button row */
 
 static lv_obj_t *s_wifi_icon;
+static lv_obj_t *s_busy;     /* "Idle" / "Busy" pill, left of the ROS link */
 static lv_obj_t *s_lin, *s_ang, *s_link, *s_wifi, *s_lin_bar, *s_ang_bar, *s_voice, *s_level;
 
 /* Pages that share the space between the top bar and the buttons. */
@@ -121,7 +123,7 @@ static bool going_to(const char *status, const char *name)
 static bool task_running(const char *status)
 {
     return strncmp(status, "Going to ", 9) == 0 || strcmp(status, "Task in progress") == 0 ||
-           strncmp(status, "Follow me", 9) == 0;
+           strncmp(status, "Follow me: ", 11) == 0;     /* not "Follow me ended" */
 }
 
 /* ~800 bytes, so off the LVGL task stack; shared by the Locations page and
@@ -181,8 +183,16 @@ static void locations_update(void)
     }
 }
 
+/* Quiet chirp on every on-screen button press (enabled buttons only: a
+ * disabled button sends no CLICKED event). */
+static void tweet(void)
+{
+    audio_play_cue(AUDIO_CUE_TWEET);
+}
+
 static void loc_cb(lv_event_t *e)
 {
+    tweet();
     const int i = s_loc_page * LOC_PER_PAGE + (int)(intptr_t)lv_event_get_user_data(e);
     robot_locations_go(i);
     ESP_LOGI("robot_ui", "location %d pressed", i);
@@ -190,6 +200,7 @@ static void loc_cb(lv_event_t *e)
 
 static void loc_page_cb(lv_event_t *e)
 {
+    tweet();
     s_loc_page += (int)(intptr_t)lv_event_get_user_data(e);
     if (s_loc_page < 0) {
         s_loc_page = 0;
@@ -199,6 +210,7 @@ static void loc_page_cb(lv_event_t *e)
 
 static void cancel_cb(lv_event_t *e)
 {
+    tweet();
     (void)e;
     robot_locations_cancel();
     ESP_LOGI("robot_ui", "cancel pressed");
@@ -211,6 +223,7 @@ static lv_obj_t *s_snap_btn, *s_snap_lbl;
 
 static void snapshot_cb(lv_event_t *e)
 {
+    tweet();
     (void)e;
     robot_locations_snapshot();
     ESP_LOGI("robot_ui", "save snapshot pressed");
@@ -247,9 +260,27 @@ static void snapshot_update(void)
     lv_obj_set_state(s_snap_btn, LV_STATE_DISABLED, !up || busy);
 }
 
+/* The same chirp for the two physical buttons (1: sleep on long press,
+ * 2: push-to-talk), on each new debounced press. */
+static void hw_buttons_tweet(void)
+{
+    static uint32_t seen[BUTTON_COUNT];
+    static bool init;
+    for (int i = 0; i < BUTTON_COUNT; i++) {
+        button_state_t b;
+        buttons_get(i, &b);
+        if (init && b.presses != seen[i]) {
+            tweet();
+        }
+        seen[i] = b.presses;
+    }
+    init = true;
+}
+
 static void timer_cb(lv_timer_t *t)
 {
     (void)t;
+    hw_buttons_tweet();
     if (s_page == NAV_STATUS) {
         status_update();
     } else if (s_page == NAV_LOCATIONS) {
@@ -266,6 +297,15 @@ static void timer_cb(lv_timer_t *t)
     set_text(s_ang, buf);
     lv_bar_set_value(s_lin_bar, (int)(c.linear_x * 100 / TELEOP_MAX_LIN), LV_ANIM_OFF);
     lv_bar_set_value(s_ang_bar, (int)(-c.angular_z * 100 / TELEOP_MAX_ANG), LV_ANIM_OFF);
+
+    /* Robot task state, from its GUI status line: hidden until known. */
+    bool busy = false;
+    const bool known = ros_link_state() == ROS_LINK_CONNECTED && robot_locations_task_state(&busy);
+    lv_obj_set_hidden(s_busy, !known);
+    if (known) {
+        set_text(s_busy, busy ? "Busy" : "Idle");
+        set_bg(s_busy, busy ? lv_palette_main(LV_PALETTE_AMBER) : lv_palette_lighten(LV_PALETTE_GREEN, 2));
+    }
 
     /* micro-ROS link, compact, in the top bar: green connected, red not */
     char ip[40];
@@ -363,6 +403,7 @@ static lv_obj_t *s_nav[NAV_N];
 
 static void nav_cb(lv_event_t *e)
 {
+    tweet();
     const int idx = (int)(intptr_t)lv_event_get_user_data(e);
     for (int i = 0; i < NAV_N; i++) {
         lv_obj_set_state(s_nav[i], LV_STATE_CHECKED, i == idx);
@@ -536,6 +577,13 @@ void robot_ui_create(void)
     lv_obj_t *title = label(bar, "Jeeves");
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
     lv_obj_set_style_text_color(title, lv_color_white(), 0);
+    s_busy = label(bar, "");                      /* robot task: Idle / Busy */
+    lv_obj_set_style_text_color(s_busy, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_busy, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_busy, 6, 0);
+    lv_obj_set_style_pad_hor(s_busy, 8, 0);
+    lv_obj_set_style_pad_ver(s_busy, 2, 0);
+    lv_obj_set_hidden(s_busy, true);
     s_link = label(bar, "");                      /* micro-ROS link */
     lv_obj_t *net = lv_obj_create(bar);           /* signal icon + IP */
     lv_obj_remove_style_all(net);

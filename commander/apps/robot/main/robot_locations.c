@@ -179,6 +179,15 @@ void robot_locations_get(robot_locations_t *out)
     portEXIT_CRITICAL(&s_lock);
 }
 
+bool robot_locations_task_state(bool *busy)
+{
+    portENTER_CRITICAL(&s_lock);
+    const bool known = s_loc.status[0] != '\0';
+    *busy = known && is_running(s_loc.status);
+    portEXIT_CRITICAL(&s_lock);
+    return known;
+}
+
 void robot_locations_go(int i)
 {
     portENTER_CRITICAL(&s_lock);
