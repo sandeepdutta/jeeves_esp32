@@ -163,8 +163,10 @@ static void locations_update(void)
         set_text(s_loc_pages, loc->n > 0 ? buf : "");
     }
     const bool up = ros_link_state() == ROS_LINK_CONNECTED;
+    /* Places stay grey until the robot's nav2 stack is ready. */
+    const bool ready = up && robot_locations_task_state() != ROBOT_NOT_READY;
     for (int k = 0; k < LOC_PER_PAGE && first + k < loc->n; k++) {
-        lv_obj_set_state(s_loc_btn[k], LV_STATE_DISABLED, !up);
+        lv_obj_set_state(s_loc_btn[k], LV_STATE_DISABLED, !ready);
         lv_obj_set_state(s_loc_btn[k], LV_STATE_CHECKED, up && going_to(loc->status, loc->name[first + k]));
     }
     /* Cancel: green while a task runs, red when idle, like the web GUI. */
@@ -174,6 +176,8 @@ static void locations_update(void)
 
     if (!up) {
         set_text(s_loc_note, "robot not connected");
+    } else if (!ready && loc->n > 0) {
+        set_text(s_loc_note, "navigation not ready");
     } else if (loc->n == 0) {
         set_text(s_loc_note, "waiting for the robot");
     } else if (loc->status[0]) {
@@ -190,8 +194,26 @@ static void tweet(void)
     audio_play_cue(AUDIO_CUE_TWEET);
 }
 
+/* A location press drives the robot, so only a clean tap counts: a press
+ * that slid more than LOC_TAP_SLOP px (a swipe, or a finger aimed at the
+ * page arrows) is ignored. */
+#define LOC_TAP_SLOP 16
+static lv_point_t s_loc_down;
+
+static void loc_down_cb(lv_event_t *e)
+{
+    (void)e;
+    lv_indev_get_point(lv_indev_active(), &s_loc_down);
+}
+
 static void loc_cb(lv_event_t *e)
 {
+    lv_point_t up;
+    lv_indev_get_point(lv_indev_active(), &up);
+    if (LV_ABS(up.x - s_loc_down.x) > LOC_TAP_SLOP || LV_ABS(up.y - s_loc_down.y) > LOC_TAP_SLOP) {
+        ESP_LOGI("robot_ui", "location press ignored (finger slid)");
+        return;
+    }
     tweet();
     const int i = s_loc_page * LOC_PER_PAGE + (int)(intptr_t)lv_event_get_user_data(e);
     robot_locations_go(i);
@@ -206,6 +228,28 @@ static void loc_page_cb(lv_event_t *e)
         s_loc_page = 0;
     }
     locations_update();                     /* clamps to the last page */
+}
+
+/* Swipe left / right anywhere on the Locations page: next / previous page.
+ * The press is then dropped so the button under the finger never fires. */
+static void loc_swipe_cb(lv_event_t *e)
+{
+    (void)e;
+    lv_indev_t *indev = lv_indev_active();
+    const lv_dir_t dir = lv_indev_get_gesture_dir(indev);
+    if (dir != LV_DIR_LEFT && dir != LV_DIR_RIGHT) {
+        return;
+    }
+    lv_indev_wait_release(indev);
+    const int old = s_loc_page;
+    s_loc_page += dir == LV_DIR_LEFT ? 1 : -1;
+    if (s_loc_page < 0) {
+        s_loc_page = 0;
+    }
+    locations_update();                     /* clamps to the last page */
+    if (s_loc_page != old) {
+        tweet();
+    }
 }
 
 static void cancel_cb(lv_event_t *e)
@@ -298,13 +342,28 @@ static void timer_cb(lv_timer_t *t)
     lv_bar_set_value(s_lin_bar, (int)(c.linear_x * 100 / TELEOP_MAX_LIN), LV_ANIM_OFF);
     lv_bar_set_value(s_ang_bar, (int)(-c.angular_z * 100 / TELEOP_MAX_ANG), LV_ANIM_OFF);
 
-    /* Robot task state, from its GUI status line: hidden until known. */
-    bool busy = false;
-    const bool known = ros_link_state() == ROS_LINK_CONNECTED && robot_locations_task_state(&busy);
-    lv_obj_set_hidden(s_busy, !known);
-    if (known) {
-        set_text(s_busy, busy ? "Busy" : "Idle");
-        set_bg(s_busy, busy ? lv_palette_main(LV_PALETTE_AMBER) : lv_palette_lighten(LV_PALETTE_GREEN, 2));
+    /* Robot state, from its GUI status line, shown while connected: red
+     * "Not ready" until nav2 is up (or before the robot has said anything). */
+    const bool up = ros_link_state() == ROS_LINK_CONNECTED;
+    lv_obj_set_hidden(s_busy, !up);
+    if (up) {
+        switch (robot_locations_task_state()) {
+        case ROBOT_NOT_READY:
+            set_text(s_busy, "Wait");           /* nav2 not up yet */
+            set_bg(s_busy, lv_palette_main(LV_PALETTE_RED));
+            set_text_color(s_busy, lv_color_white());
+            break;
+        case ROBOT_BUSY:
+            set_text(s_busy, "Busy");
+            set_bg(s_busy, lv_palette_main(LV_PALETTE_AMBER));
+            set_text_color(s_busy, lv_color_black());
+            break;
+        default:
+            set_text(s_busy, "Idle");
+            set_bg(s_busy, lv_palette_lighten(LV_PALETTE_GREEN, 2));
+            set_text_color(s_busy, lv_color_black());
+            break;
+        }
     }
 
     /* micro-ROS link, compact, in the top bar: green connected, red not */
@@ -486,10 +545,11 @@ static void locations_page_create(lv_obj_t *scr)
     lv_obj_center(cl);
     for (int k = 0; k < LOC_PER_PAGE; k++) {
         lv_obj_t *b = lv_button_create(s_locs);
-        lv_obj_set_size(b, LV_PCT(48), 60);
+        lv_obj_set_size(b, LV_PCT(48), 54);
         lv_obj_set_style_pad_ver(b, 0, 0);
         lv_obj_set_style_bg_color(b, lv_palette_darken(LV_PALETTE_BLUE_GREY, 1), 0);
         lv_obj_set_style_bg_color(b, lv_palette_main(LV_PALETTE_BLUE), LV_STATE_CHECKED);
+        lv_obj_add_event_cb(b, loc_down_cb, LV_EVENT_PRESSED, NULL);
         lv_obj_add_event_cb(b, loc_cb, LV_EVENT_CLICKED, (void *)(intptr_t)k);
         lv_obj_t *l = lv_label_create(b);
         lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
@@ -505,6 +565,7 @@ static void locations_page_create(lv_obj_t *scr)
     lv_obj_t *foot = lv_obj_create(s_locs);
     lv_obj_remove_style_all(foot);
     lv_obj_set_size(foot, LV_PCT(100), 40);
+    lv_obj_set_style_margin_top(foot, 12, 0);   /* keep the arrows clear of the places */
     lv_obj_set_flex_flow(foot, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(foot, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     s_loc_prev = page_button(foot, LV_SYMBOL_LEFT, -1);
@@ -514,6 +575,8 @@ static void locations_page_create(lv_obj_t *scr)
     lv_obj_set_state(s_loc_next, LV_STATE_DISABLED, true);
     lv_obj_set_hidden(s_loc_prev, true);
     lv_obj_set_hidden(s_loc_next, true);
+    lv_obj_set_gesture_bubble(s_locs, false);   /* swipes stop here */
+    lv_obj_add_event_cb(s_locs, loc_swipe_cb, LV_EVENT_GESTURE, NULL);
 }
 
 /* Status page. */

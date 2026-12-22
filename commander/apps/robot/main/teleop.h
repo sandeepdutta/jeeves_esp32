@@ -9,8 +9,8 @@
  */
 
 #define TELEOP_HZ        20
-#define TELEOP_MAX_LIN   0.25f    /* m/s at full stick */
-#define TELEOP_MAX_ANG   0.375f    /* rad/s at full stick */
+#define TELEOP_MAX_LIN   0.125f   /* m/s at full stick */
+#define TELEOP_MAX_ANG   0.09375f /* rad/s at full stick */
 
 typedef struct {
     float linear_x;     /* m/s */

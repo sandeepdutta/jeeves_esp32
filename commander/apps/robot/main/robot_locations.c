@@ -17,7 +17,13 @@ static const char *TAG = "locations";
  *   results : "Task succeeded" -> success, "Task aborted" (incl. Nav2
  *             failure/timeout) -> failure, "Follow me ended: <reason>" ->
  *             neutral, "Task cancelled" -> none (the user asked for it)
- *   idle    : "Task idle" */
+ *   idle    : "Task idle"
+ *   not up : "Nav not ready" (nav2 stack not active yet) */
+#define NAV_NOT_READY "Nav not ready"
+/* The robot resends its status every 2 s. Silence longer than this means
+ * its GUI node is gone (it stops with nav2), so count it as not ready. */
+#define STATUS_STALE_MS 5000
+static uint32_t s_status_ms;                /* when the last status arrived */
 typedef enum { RESULT_NONE, RESULT_SUCCEEDED, RESULT_ABORTED, RESULT_CANCELLED, RESULT_ENDED } result_t;
 
 static bool starts_with(const char *s, const char *prefix)
@@ -110,6 +116,7 @@ void robot_locations_set_status(const char *text, int len)
     portENTER_CRITICAL(&s_lock);
     memcpy(before, s_loc.status, sizeof(before));
     memcpy(s_loc.status, now, sizeof(now));
+    s_status_ms = esp_log_timestamp();
     portEXIT_CRITICAL(&s_lock);
 
     if (strcmp(before, now) == 0) {
@@ -179,13 +186,14 @@ void robot_locations_get(robot_locations_t *out)
     portEXIT_CRITICAL(&s_lock);
 }
 
-bool robot_locations_task_state(bool *busy)
+robot_state_t robot_locations_task_state(void)
 {
     portENTER_CRITICAL(&s_lock);
-    const bool known = s_loc.status[0] != '\0';
-    *busy = known && is_running(s_loc.status);
+    const bool stale = esp_log_timestamp() - s_status_ms > STATUS_STALE_MS;
+    const robot_state_t st = stale || s_loc.status[0] == '\0' || strcmp(s_loc.status, NAV_NOT_READY) == 0 ? ROBOT_NOT_READY
+                           : is_running(s_loc.status) ? ROBOT_BUSY : ROBOT_IDLE;
     portEXIT_CRITICAL(&s_lock);
-    return known;
+    return st;
 }
 
 void robot_locations_go(int i)

@@ -43,9 +43,11 @@ void robot_locations_set_status(const char *text, int len);
 void robot_locations_set_snapshot(const char *text, int len);
 void robot_locations_clear(void);                           /* link lost */
 void robot_locations_get(robot_locations_t *out);
-/* Robot task state from the GUI status line: false = no status yet;
- * else *busy is true while a task runs ("Going to", "Follow me: ", ...). */
-bool robot_locations_task_state(bool *busy);
+/* Robot state from the GUI status line. NOT_READY until the robot has
+ * said anything, and while it says "Nav not ready" (nav2 stack not active
+ * yet); BUSY while a task runs ("Going to", "Follow me: ", ...). */
+typedef enum { ROBOT_NOT_READY, ROBOT_IDLE, ROBOT_BUSY } robot_state_t;
+robot_state_t robot_locations_task_state(void);
 
 /* From the UI. */
 void robot_locations_go(int i);
