@@ -22,6 +22,7 @@
 #include "buttons.h"
 #include "joystick.h"
 #include "lvgl.h"
+#include "robot_image.h"
 #include "ros_link.h"
 #include "teleop.h"
 #include "mic.h"
@@ -33,8 +34,9 @@
 #define NAV_H    56             /* bottom button row */
 
 static lv_obj_t *s_wifi_icon;
-static lv_obj_t *s_busy;     /* "Idle" / "Busy" pill, left of the ROS link */
-static lv_obj_t *s_lin, *s_ang, *s_link, *s_wifi, *s_lin_bar, *s_ang_bar, *s_voice, *s_level;
+static lv_obj_t *s_img;      /* camera picture on Home */
+static lv_obj_t *s_busy;     /* "Wait" / "Idle" / "Busy" pill, left of the ROS link */
+static lv_obj_t *s_lin, *s_ang, *s_link, *s_wifi, *s_voice, *s_level;
 
 /* Pages that share the space between the top bar and the buttons. */
 static lv_obj_t *s_home, *s_status, *s_locs;
@@ -321,16 +323,30 @@ static void hw_buttons_tweet(void)
     init = true;
 }
 
+static void image_update(void)
+{
+    static uint32_t shown;
+    uint32_t seq;
+    const bool ok = ros_link_state() == ROS_LINK_CONNECTED && robot_image_fresh(&seq);
+    lv_obj_set_hidden(s_img, !ok);
+    if (ok && seq != shown) {
+        shown = seq;
+        lv_obj_invalidate(s_img);           /* same buffer, new pixels */
+    }
+}
+
 static void timer_cb(lv_timer_t *t)
 {
     (void)t;
     hw_buttons_tweet();
+    robot_image_want(s_page == NAV_HOME);
     if (s_page == NAV_STATUS) {
         status_update();
     } else if (s_page == NAV_LOCATIONS) {
         locations_update();
     } else {
         snapshot_update();
+        image_update();
     }
     teleop_cmd_t c;
     teleop_get(&c);
@@ -339,31 +355,25 @@ static void timer_cb(lv_timer_t *t)
     set_text(s_lin, buf);
     snprintf(buf, sizeof(buf), "angular.z  %+.2f rad/s", c.angular_z);
     set_text(s_ang, buf);
-    lv_bar_set_value(s_lin_bar, (int)(c.linear_x * 100 / TELEOP_MAX_LIN), LV_ANIM_OFF);
-    lv_bar_set_value(s_ang_bar, (int)(-c.angular_z * 100 / TELEOP_MAX_ANG), LV_ANIM_OFF);
 
-    /* Robot state, from its GUI status line, shown while connected: red
-     * "Not ready" until nav2 is up (or before the robot has said anything). */
-    const bool up = ros_link_state() == ROS_LINK_CONNECTED;
-    lv_obj_set_hidden(s_busy, !up);
-    if (up) {
-        switch (robot_locations_task_state()) {
-        case ROBOT_NOT_READY:
-            set_text(s_busy, "Wait");           /* nav2 not up yet */
-            set_bg(s_busy, lv_palette_main(LV_PALETTE_RED));
-            set_text_color(s_busy, lv_color_white());
-            break;
-        case ROBOT_BUSY:
-            set_text(s_busy, "Busy");
-            set_bg(s_busy, lv_palette_main(LV_PALETTE_AMBER));
-            set_text_color(s_busy, lv_color_black());
-            break;
-        default:
-            set_text(s_busy, "Idle");
-            set_bg(s_busy, lv_palette_lighten(LV_PALETTE_GREEN, 2));
-            set_text_color(s_busy, lv_color_black());
-            break;
-        }
+    /* Robot state, from its GUI status line. Red "Wait" from power-on until
+     * nav2 is up, so also while there is no ROS link. */
+    switch (ros_link_state() == ROS_LINK_CONNECTED ? robot_locations_task_state() : ROBOT_NOT_READY) {
+    case ROBOT_NOT_READY:
+        set_text(s_busy, "Wait");           /* nav2 not up yet */
+        set_bg(s_busy, lv_palette_main(LV_PALETTE_RED));
+        set_text_color(s_busy, lv_color_white());
+        break;
+    case ROBOT_BUSY:
+        set_text(s_busy, "Busy");
+        set_bg(s_busy, lv_palette_main(LV_PALETTE_AMBER));
+        set_text_color(s_busy, lv_color_black());
+        break;
+    default:
+        set_text(s_busy, "Idle");
+        set_bg(s_busy, lv_palette_lighten(LV_PALETTE_GREEN, 2));
+        set_text_color(s_busy, lv_color_black());
+        break;
     }
 
     /* micro-ROS link, compact, in the top bar: green connected, red not */
@@ -612,14 +622,35 @@ static lv_obj_t *label(lv_obj_t *parent, const char *text)
     return l;
 }
 
-static lv_obj_t *centre_bar(lv_obj_t *parent)
+/* Camera picture: 80 x 60 pixels shown at twice the size in a black frame,
+ * "no image" when the robot has nothing recent. */
+static void image_create(lv_obj_t *parent)
 {
-    lv_obj_t *b = lv_bar_create(parent);
-    lv_obj_set_size(b, LV_PCT(100), 14);
-    lv_bar_set_mode(b, LV_BAR_MODE_SYMMETRICAL);
-    lv_bar_set_range(b, -100, 100);
-    lv_bar_set_value(b, 0, LV_ANIM_OFF);
-    return b;
+    static lv_image_dsc_t dsc = {
+        .header = {
+            .magic = LV_IMAGE_HEADER_MAGIC,
+            .cf = LV_COLOR_FORMAT_RGB565,
+            .w = ROBOT_IMAGE_W,
+            .h = ROBOT_IMAGE_H,
+            .stride = ROBOT_IMAGE_W * 2,
+        },
+        .data_size = ROBOT_IMAGE_W * ROBOT_IMAGE_H * 2,
+    };
+    dsc.data = robot_image_pixels();
+    lv_obj_t *f = lv_obj_create(parent);
+    lv_obj_remove_style_all(f);
+    lv_obj_set_size(f, ROBOT_IMAGE_W * 2, ROBOT_IMAGE_H * 2);
+    lv_obj_set_style_bg_opa(f, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(f, lv_color_black(), 0);
+    lv_obj_set_scrollable(f, false);
+    lv_obj_t *none = label(f, "no image");
+    lv_obj_set_style_text_color(none, lv_palette_main(LV_PALETTE_GREY), 0);
+    lv_obj_center(none);
+    s_img = lv_image_create(f);
+    lv_image_set_src(s_img, &dsc);
+    lv_image_set_scale(s_img, 2 * LV_SCALE_NONE);
+    lv_obj_center(s_img);
+    lv_obj_set_hidden(s_img, true);
 }
 
 void robot_ui_create(void)
@@ -640,13 +671,12 @@ void robot_ui_create(void)
     lv_obj_t *title = label(bar, "Jeeves");
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
     lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    s_busy = label(bar, "");                      /* robot task: Idle / Busy */
+    s_busy = label(bar, "");                      /* robot: Wait / Idle / Busy */
     lv_obj_set_style_text_color(s_busy, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(s_busy, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(s_busy, 6, 0);
     lv_obj_set_style_pad_hor(s_busy, 8, 0);
     lv_obj_set_style_pad_ver(s_busy, 2, 0);
-    lv_obj_set_hidden(s_busy, true);
     s_link = label(bar, "");                      /* micro-ROS link */
     lv_obj_t *net = lv_obj_create(bar);           /* signal icon + IP */
     lv_obj_remove_style_all(net);
@@ -659,7 +689,7 @@ void robot_ui_create(void)
     lv_obj_set_style_text_color(s_wifi, lv_color_white(), 0);
     battery_indicator_create(BAR_H);
 
-    /* ---- body: cmd_vel left, link + voice right ---- */
+    /* ---- body: cmd_vel + camera left, link + voice right ---- */
     lv_obj_t *body = lv_obj_create(scr);
     s_home = body;
     lv_obj_remove_style_all(body);
@@ -679,9 +709,8 @@ void robot_ui_create(void)
     lv_obj_t *h = label(left, "cmd_vel");
     lv_obj_set_style_text_font(h, &lv_font_montserrat_20, 0);
     s_lin = label(left, "");
-    s_lin_bar = centre_bar(left);
     s_ang = label(left, "");
-    s_ang_bar = centre_bar(left);
+    image_create(left);
 
     lv_obj_t *col = lv_obj_create(body);
     lv_obj_remove_style_all(col);

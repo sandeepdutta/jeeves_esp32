@@ -122,6 +122,7 @@ void robot_locations_set_status(const char *text, int len)
     if (strcmp(before, now) == 0) {
         return;                                 /* the 2 s resend */
     }
+    ESP_LOGI(TAG, "robot status: \"%s\"", now);
     const result_t r = result_of(now);
     if (r != RESULT_NONE && is_running(before)) {
         ESP_LOGI(TAG, "task result: \"%s\" (was \"%s\")", now, before);

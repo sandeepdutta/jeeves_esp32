@@ -15,7 +15,8 @@
 
 static const char *TAG = "mic";
 
-#define FRAMES      512                 /* stereo frames per read, 32 ms */
+#define FRAMES      256                 /* stereo frames per read, 16 ms; also sizes the
+                                         * DMA queue (6 x FRAMES / 2 = 48 ms of slack) */
 #define FULL_SCALE  8388608.0f          /* 2^23: INMP441 is 24-bit */
 #define DB_FLOOR    -120.0f
 #define LOG_EVERY_MS 1000
@@ -228,6 +229,12 @@ static void mic_task(void *arg)
         int64_t now = esp_log_timestamp();
         if (now - last_log >= LOG_EVERY_MS) {
             last_log = now;
+            static int ovf_seen;
+            const int ovf = s_rx_ovf;
+            if (ovf != ovf_seen) {
+                ESP_LOGW(TAG, "%d i2s overflows: audio lost", ovf - ovf_seen);
+                ovf_seen = ovf;
+            }
             const int c = st.channel < 0 ? 0 : st.channel;
             ESP_LOGI(TAG, "%s slot: rms %6.1f pk %6.1f | HPF %d Hz: rms %6.1f pk %6.1f dBFS%s",
                      c ? "R" : "L", st.rms_db[c], st.peak_db[c],

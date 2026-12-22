@@ -21,7 +21,7 @@
 typedef struct {
     bool ok;               /* one slot carries a live signal */
     int channel;           /* 0 = left slot, 1 = right slot, -1 none */
-    float rms_db[2];       /* dBFS, per slot, last ~32 ms, unfiltered */
+    float rms_db[2];       /* dBFS, per slot, last ~16 ms, unfiltered */
     float peak_db[2];
     float rms_hp_db[2];    /* same after the MIC_HPF_HZ high-pass */
     float peak_hp_db[2];
@@ -47,7 +47,7 @@ bool mic_play(void);
 /*
  * Live stream for voice: MIC_SAMPLE_RATE, 16-bit signed mono, through the
  * MIC_HPF_HZ rumble filter (always on here), no other processing. Each
- * ~32 ms block is written to sb without blocking; what doesn't fit is
+ * ~16 ms block is written to sb without blocking; what doesn't fit is
  * dropped and counted, so a slow reader never stalls the mic.
  */
 void mic_stream_start(StreamBufferHandle_t sb);

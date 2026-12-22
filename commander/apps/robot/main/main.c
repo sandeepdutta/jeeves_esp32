@@ -13,6 +13,7 @@
 #include "freertos/task.h"
 #include "jeeves_board.h"
 #include "power.h"
+#include "robot_image.h"
 #include "robot_ui.h"
 #include "ros_link.h"
 #include "teleop.h"
@@ -47,6 +48,7 @@ void app_main(void)
     teleop_start();
     ros_link_start();
     voice_start();
+    robot_image_start();
 
     /* Heap watch: LVGL draws from the same heap as Wi-Fi and micro-ROS. */
     while (true) {
@@ -56,7 +58,7 @@ void app_main(void)
                  (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
         /* Unused stack of the big tasks, to size them. */
-        static const char *const TASKS[] = { "ros_link", "taskLVGL", "voice", "audio", "mic" };
+        static const char *const TASKS[] = { "ros_link", "taskLVGL", "voice", "audio", "mic", "image" };
         for (size_t i = 0; i < sizeof(TASKS) / sizeof(TASKS[0]); i++) {
             TaskHandle_t h = xTaskGetHandle(TASKS[i]);
             if (h) {
